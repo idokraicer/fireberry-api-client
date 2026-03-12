@@ -20,7 +20,7 @@ export {
 export type { RelatedFieldInfo, RelatedFieldResolution, FieldMetadataMap } from './objectMapping';
 
 // Field mapping utilities
-export { getLabelFieldForField } from './fieldMapping';
+export { getLabelFieldForField, isLabelOnlyField, filterLabelOnlyFields } from './fieldMapping';
 
 // Field type utilities
 export {

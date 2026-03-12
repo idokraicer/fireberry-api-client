@@ -55,6 +55,10 @@ const OBJECT_TYPE_OVERRIDES: Record<
   number,
   { excludedIdFields?: string[]; excludedCodeFields?: string[] }
 > = {
+  // Account (1) - uses *codename pattern for some fields
+  1: {
+    excludedCodeFields: ['actionstatuscode', 'businesstypecode'],
+  },
   // CRM Orders (13) - uses *idname and *codename patterns
   13: {
     excludedIdFields: ['ownerid', 'accountid', 'printtemplateid', 'pcfaccountid'],
@@ -177,6 +181,49 @@ const OBJECT_TYPE_OVERRIDES: Record<
     excludedIdFields: ['ownerid'],
   },
 };
+
+/**
+ * Checks if a field is a label-only/display field that cannot be queried directly.
+ * Label fields are virtual fields derived from code/id fields (e.g., `actionstatus` from `actionstatuscode`).
+ * Fireberry returns them automatically when you query their code counterpart.
+ *
+ * @param fieldName - The field name to check
+ * @param allFieldNames - All field names for this object type (from metadata)
+ * @param objectType - The object type ID
+ * @returns True if the field is a label-only field that should not be included in queries
+ */
+export function isLabelOnlyField(
+  fieldName: string,
+  allFieldNames: string[],
+  objectType: string | number,
+): boolean {
+  // Check if this field is the label output of any other field in the list
+  for (const otherField of allFieldNames) {
+    if (otherField === fieldName) continue;
+    const labelField = getLabelFieldForField(otherField, objectType);
+    if (labelField === fieldName) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Filters out label-only fields from a field list, returning only queryable fields.
+ * Use this before sending fields to the Fireberry query API.
+ *
+ * @param fieldNames - Array of field names to filter
+ * @param objectType - The object type ID
+ * @returns Array with label-only fields removed
+ */
+export function filterLabelOnlyFields(
+  fieldNames: string[],
+  objectType: string | number,
+): string[] {
+  return fieldNames.filter(
+    (fieldName) => !isLabelOnlyField(fieldName, fieldNames, objectType),
+  );
+}
 
 /**
  * Converts a field API name to its corresponding label field.
