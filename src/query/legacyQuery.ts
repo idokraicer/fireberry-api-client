@@ -9,7 +9,7 @@ import { FireberryError, FireberryErrorCode } from '../errors';
 import type { QueryV3Condition, QueryV3FilterGroup, QueryV3Operator } from '../types/query';
 
 /** Most groups one OR may expand into before the query is rejected */
-const MAX_EXPANDED_GROUPS = 20;
+const MAX_EXPANDED_GROUPS = 100;
 
 const OPERATORS: ReadonlyArray<readonly [legacy: string, v3: QueryV3Operator]> = [
   ['is-not-null', 'is-not-null'],

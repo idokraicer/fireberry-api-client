@@ -124,7 +124,7 @@ const client = new FireberryClient({
 
 All queries run on Fireberry Query v3 (`POST /api/v3/query`). The legacy query endpoint is being retired and is no longer used.
 
-- **Query strings** in the syntax below are converted to a v3 filter. A string that cannot be converted (unknown operator, unbalanced parentheses, missing `and`/`or`, or a nesting that expands past 20 filter groups) throws `INVALID_REQUEST`.
+- **Query strings** in the syntax below are converted to a v3 filter. A string that cannot be converted (unknown operator, unbalanced parentheses, missing `and`/`or`, or a nesting that expands past 100 filter groups) throws `INVALID_REQUEST`.
 - **Grouping:** `and` binds tighter than `or`: `a or b and c` means `a or (b and c)`. QueryBuilder's `whereIn`, `whereIds` and `in()` are always kept as one set, and conditions with no `and()`/`or()` between them are ANDed.
 - **Dates:** a value without a time means the whole day (`=` inside it, `!=` outside it, `>` after it, `<=` up to its end). A value with a time is compared exactly. Timezone suffixes are ignored by Fireberry.
 - **Paging:** `query()` returns all pages unless you ask for one with `page` (or `queryBuilder().page()`) or set `autoPage: false`. A cancelled query rejects instead of returning part of the records.

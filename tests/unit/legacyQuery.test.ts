@@ -71,9 +71,15 @@ describe('legacyQueryToFilter', () => {
       ]);
     });
 
+    // v3 honored 100 filter groups live, so ordinary mixed queries must not be rejected
+    it('converts three three-condition alternatives', () => {
+      const all = (p: string) => `(${p}1 = 1) and (${p}2 = 1) and (${p}3 = 1)`;
+      expect(legacyQueryToFilter(['a', 'b', 'c'].map(all).join(' or '))).toHaveLength(27);
+    });
+
     it('fails when expansion passes the cap', () => {
       const pair = (i: number) => `((a${i} = 1) and (b${i} = 1))`;
-      const query = Array.from({ length: 5 }, (_, i) => pair(i)).join(' or '); // 2^5 groups
+      const query = Array.from({ length: 7 }, (_, i) => pair(i)).join(' or '); // 2^7 groups
       expect(() => legacyQueryToFilter(query)).toThrow(/too many/i);
     });
 
