@@ -98,6 +98,28 @@ function toLegacyValue(value: unknown): unknown {
   return value;
 }
 
+/** Standard dropdowns whose field name has no `code` suffix (account, contact) */
+const UNSUFFIXED_DROPDOWNS = new Set(['lostreason', 'salutation']);
+
+/**
+ * Legacy returns `''` for a dropdown label with no value, v3 returns `null`. Lookup names
+ * stay `null` on both. `industry` labels `industrycode`, and `duplicaterecordcodename`
+ * labels `duplicaterecordcode`.
+ */
+function isDropdownLabel(record: Record<string, unknown>, key: string): boolean {
+  if (`${key}code` in record) {
+    return true;
+  }
+  if (!key.endsWith('name')) {
+    return false;
+  }
+  const stem = key.slice(0, -4);
+  if (UNSUFFIXED_DROPDOWNS.has(stem) || `${stem}code` in record) {
+    return true;
+  }
+  return stem in record && (stem.endsWith('code') || typeof record[stem] === 'number');
+}
+
 /**
  * With `responseFormat: 'legacy'` (default) records look like the legacy endpoint's:
  * only the requested fields, lower-case GUIDs, dates without `Z`, no `_id`.
@@ -118,7 +140,10 @@ export function formatRecords(
     Object.fromEntries(
       Object.entries(record)
         .filter(([key]) => (requested ? requested.has(key.toLowerCase()) : key !== '_id'))
-        .map(([key, value]) => [key, toLegacyValue(value)]),
+        .map(([key, value]) => [
+          key,
+          value === null && isDropdownLabel(record, key) ? '' : toLegacyValue(value),
+        ]),
     ),
   );
 }

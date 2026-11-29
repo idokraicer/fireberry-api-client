@@ -125,9 +125,10 @@ const client = new FireberryClient({
 All queries run on Fireberry Query v3 (`POST /api/v3/query`). The legacy query endpoint is being retired and is no longer used.
 
 - **Query strings** in the syntax below are converted to a v3 filter. A string that cannot be converted (unknown operator, unbalanced parentheses, missing `and`/`or`, or a nesting that expands past 20 filter groups) throws `INVALID_REQUEST`.
-- **Grouping:** a chain without parentheses groups from the right, as the legacy endpoint did: `a or b and c` means `a or (b and c)`. Use parentheses to say what you mean.
+- **Grouping:** as on the legacy endpoint, the first operator of a chain applies to the whole chain: `a or b and c` means `a or b or c`. Each parenthesis level decides for itself, so use parentheses to mix `and` and `or`. This also applies to QueryBuilder chains.
+- **Dates in query strings** keep their legacy meaning: `>` means after that whole day, and `=` / `!=` compare the day only. `<`, `<=` and `>=` use the time. For an exact instant use `>=`, or a raw v3 `filter`. Timezone suffixes are ignored.
 - **Raw v3 filters:** pass `filter` (v3 condition groups) for `between`, `not-in` or `userid`.
-- **Response format:** by default records keep the legacy shape (requested fields only, lower-case GUIDs, dates without `Z`). With `fields: '*'` label fields such as `ownername` are included. Pass `responseFormat: 'v3'`, per query or in the client config, for records as v3 returns them.
+- **Response format:** by default records keep the legacy shape (requested fields only, lower-case GUIDs, dates without `Z`). With `fields: '*'` label fields such as `ownername` are included. One difference from the legacy endpoint: requesting only a label (`ownername`) no longer returns its base field (`ownerid`), so request both, and an empty label requested alone is `null` rather than `''`. Pass `responseFormat: 'v3'`, per query or in the client config, for records as v3 returns them.
 - **`showRealValue`** is deprecated and has no effect: v3 returns raw values, plus label fields.
 - **SDK mode** needs `@fireberry/sdk` 0.3.0 or newer (`sdk.api.v3.query`).
 

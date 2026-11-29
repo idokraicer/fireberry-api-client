@@ -2,7 +2,9 @@
  * Converts a legacy Fireberry query string into a Query v3 filter.
  *
  * v3 accepts only an AND of groups, each group all-AND or all-OR, and groups cannot nest.
- * The string is parsed into a tree and rewritten into that form.
+ * The string is parsed into a tree and rewritten into that form. Where the legacy endpoint
+ * read a string differently from the obvious, the converted filter keeps the legacy meaning
+ * (each verified against the live API).
  */
 import { FireberryError, FireberryErrorCode } from '../errors';
 import type { QueryV3Condition, QueryV3FilterGroup, QueryV3Operator } from '../types/query';
@@ -25,13 +27,50 @@ const OPERATORS: ReadonlyArray<readonly [legacy: string, v3: QueryV3Operator]> =
 
 type Node =
   | { kind: 'condition'; condition: QueryV3Condition }
-  | { kind: 'and' | 'or'; left: Node; right: Node };
+  | { kind: 'and' | 'or'; children: Node[] };
 
 function fail(reason: string, query: string): never {
   throw new FireberryError(`Cannot convert query to Query v3: ${reason}`, {
     code: FireberryErrorCode.INVALID_REQUEST,
     context: { query },
   });
+}
+
+/** `2026-03-22`, optionally with a time and zone; the first group is the day */
+const DATE_VALUE = /^(\d{4}-\d{2}-\d{2})(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+
+function nextDay(day: string): string {
+  return new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+}
+
+const leaf = (fieldName: string, operator: QueryV3Operator, value?: string): Node => ({
+  kind: 'condition',
+  condition: value === undefined ? { fieldName, operator } : { fieldName, operator, value },
+});
+
+/**
+ * On the legacy endpoint `>`, `=` and `!=` compare a date by day only; `<`, `<=` and `>=`
+ * use the time, as v3 does. The first three are rewritten with `ge`/`lt` ranges, because
+ * v3 date `ne` never matches and an OR of date `eq` matches too much.
+ */
+function toNode(fieldName: string, operator: QueryV3Operator, value: string): Node {
+  const day = DATE_VALUE.exec(value)?.[1];
+  if (day) {
+    if (operator === 'gt') {
+      return leaf(fieldName, 'ge', nextDay(day));
+    }
+    if (operator === 'eq') {
+      return { kind: 'and', children: [leaf(fieldName, 'ge', day), leaf(fieldName, 'lt', nextDay(day))] };
+    }
+    if (operator === 'ne') {
+      // Legacy `!=` also returns records with no date
+      return {
+        kind: 'or',
+        children: [leaf(fieldName, 'lt', day), leaf(fieldName, 'ge', nextDay(day)), leaf(fieldName, 'is-null')],
+      };
+    }
+  }
+  return leaf(fieldName, operator, value);
 }
 
 /** Reverses escapeQueryValue */
@@ -53,22 +92,26 @@ class Parser {
   }
 
   /**
-   * A chain without parentheses groups from the right, as the legacy endpoint does:
-   * `a or b and c` is `a or (b and c)`, and `a and b or c` is `a and (b or c)`.
+   * As on the legacy endpoint, the first operator of a chain applies to the whole chain:
+   * `a or b and c` is `a or b or c`. Each parenthesis level decides for itself.
    */
   private expression(): Node {
-    const left = this.term();
-    this.skipSpaces();
-    if (this.position >= this.source.length || this.source[this.position] === ')') {
-      return left;
+    const children = [this.term()];
+    let kind: 'and' | 'or' | undefined;
+
+    for (;;) {
+      this.skipSpaces();
+      if (this.position >= this.source.length || this.source[this.position] === ')') {
+        return kind ? { kind, children } : children[0];
+      }
+      const join = /^(and|or)(?![A-Za-z0-9_])/i.exec(this.source.slice(this.position));
+      if (!join) {
+        fail('expected "and" or "or" between conditions', this.source);
+      }
+      this.position += join[0].length;
+      kind ??= join[1].toLowerCase() as 'and' | 'or';
+      children.push(this.term());
     }
-    const join = /^(and|or)(?![A-Za-z0-9_])/i.exec(this.source.slice(this.position));
-    if (!join) {
-      fail('expected "and" or "or" between conditions', this.source);
-    }
-    this.position += join[0].length;
-    const kind = join[1].toLowerCase() as 'and' | 'or';
-    return { kind, left, right: this.expression() };
   }
 
   private term(): Node {
@@ -122,7 +165,7 @@ class Parser {
     if (!value) {
       fail(`missing value for field "${field}"`, this.source);
     }
-    return { kind: 'condition', condition: { fieldName: field, operator, value } };
+    return toNode(field, operator, value);
   }
 
   /** Reads up to the parenthesis that closes the condition */
@@ -167,15 +210,16 @@ function toClauses(node: Node, query: string): QueryV3Condition[][] {
   if (node.kind === 'condition') {
     return [[node.condition]];
   }
-  const left = toClauses(node.left, query);
-  const right = toClauses(node.right, query);
+  const parts = node.children.map((child) => toClauses(child, query));
   if (node.kind === 'and') {
-    return [...left, ...right];
+    return parts.flat();
   }
-  if (left.length * right.length > MAX_EXPANDED_GROUPS) {
-    fail(`it expands into too many filter groups (more than ${MAX_EXPANDED_GROUPS})`, query);
-  }
-  return left.flatMap((a) => right.map((b) => [...a, ...b]));
+  return parts.reduce((left, right) => {
+    if (left.length * right.length > MAX_EXPANDED_GROUPS) {
+      fail(`it expands into too many filter groups (more than ${MAX_EXPANDED_GROUPS})`, query);
+    }
+    return left.flatMap((a) => right.map((b) => [...a, ...b]));
+  });
 }
 
 /** `f = a or f = b` is a single `eq-in` condition */

@@ -121,6 +121,49 @@ describe('queries use Query v3', () => {
       ]);
     });
 
+    it('returns an empty label as "" like legacy, and keeps other nulls', async () => {
+      mockFetch.mockImplementation(() =>
+        page([
+          {
+            industrycode: null,
+            industry: null,
+            lostreason: null,
+            lostreasonname: null,
+            pcfsystemfield5code: null,
+            pcfsystemfield5: null,
+            primarycontactid: null,
+            primarycontactname: null,
+            pcfcontact: null,
+            pcfcontactname: null,
+            statuscode: 10,
+            status: null,
+            duplicaterecordcode: 1,
+            duplicaterecordcodename: null,
+            revenue: null,
+          },
+        ]),
+      );
+      const { records } = await client.query({ objectType: '1', fields: '*' });
+      expect(records[0]).toEqual({
+        industrycode: null,
+        industry: '',
+        lostreason: null,
+        lostreasonname: '',
+        pcfsystemfield5code: null,
+        pcfsystemfield5: '',
+        primarycontactid: null,
+        primarycontactname: null,
+        // a lookup without the id suffix stays null
+        pcfcontact: null,
+        pcfcontactname: null,
+        statuscode: 10,
+        status: '',
+        duplicaterecordcode: 1,
+        duplicaterecordcodename: '',
+        revenue: null,
+      });
+    });
+
     it('keeps a label field that was requested', async () => {
       mockFetch.mockImplementation(() => page([v3Record]));
       const { records } = await client.query({ objectType: '1', fields: ['statuscode', 'status'] });
@@ -215,7 +258,8 @@ describe('queries use Query v3', () => {
         {
           type: 'AND',
           conditions: [
-            { fieldName: 'modifiedon', operator: 'gt', value: since },
+            // legacy `>` means after that whole day
+            { fieldName: 'modifiedon', operator: 'ge', value: '2026-03-02' },
             { fieldName: 'modifiedon', operator: 'lt', value: until },
           ],
         },
