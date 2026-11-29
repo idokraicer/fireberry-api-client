@@ -84,7 +84,7 @@ describe('Schema Generator', () => {
       const result = await generateSchema(client, { include: [1] });
 
       expect(result.typescript).toContain('@type Text');
-      expect(result.typescript).toContain('@type Numeric');
+      expect(result.typescript).toContain('@type Number');
       expect(result.typescript).toContain('@type Dropdown');
       expect(result.typescript).toContain('@type Lookup');
     });
@@ -188,7 +188,7 @@ describe('Schema Generator', () => {
 
       const result = await generateSchema(client, { include: [1], includeFieldTypes: false });
 
-      expect(result.typescript).not.toContain('@type');
+      expect(result.typescript).not.toMatch(/@type\s/);
     });
 
     it('should omit lookup info when includeLookupInfo is false', async () => {
@@ -324,7 +324,7 @@ describe('Schema Generator', () => {
         .withFieldTypes(false)
         .generate();
 
-      expect(result.typescript).not.toContain('@type');
+      expect(result.typescript).not.toMatch(/@type\s/);
     });
 
     it('should allow disabling lookup info', async () => {

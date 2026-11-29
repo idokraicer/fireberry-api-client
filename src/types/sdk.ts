@@ -72,6 +72,10 @@ export type SDKPayload = Record<string, unknown>;
  * Matches the API surface of @fireberry/sdk
  */
 export interface FireberrySDKAPI<TData = Record<string, unknown>> {
+  /** Query v3, available from @fireberry/sdk 0.3.0 */
+  v3?: {
+    query: (payload: import('./query').QueryV3Body) => Promise<SDKResponseData>;
+  };
   /** Query records with filtering and pagination */
   query: (
     objectType: string | number,

@@ -17,6 +17,16 @@ import {
   createNetworkError,
 } from '../errors';
 import { wait } from '../utils/helpers';
+import {
+  MAX_PAGE_SIZE,
+  QUERY_V3_ENDPOINT,
+  buildQueryV3Body,
+  formatRecords,
+  hasMorePages,
+  throwIfAborted,
+  readQueryV3Page,
+  type QueryPage,
+} from '../query/v3';
 
 /**
  * HTTP transport for API key-based communication
@@ -84,69 +94,44 @@ export class HTTPTransport implements Transport {
 
   async query(options: QueryOptions): Promise<QueryResult> {
     const {
-      objectType,
       fields,
-      query,
-      sortBy = 'modifiedon',
-      sortType = 'desc',
       limit,
       page = 1,
-      pageSize = 500,
-      showRealValue = true,
-      autoPage = true,
-      signal,
+      pageSize = MAX_PAGE_SIZE,
+      autoPage = options.page === undefined,
+      responseFormat,
     } = options;
-
-    // Normalize fields to string
-    let fieldsStr: string;
-    if (Array.isArray(fields)) {
-      fieldsStr = fields.join(',');
-    } else if (typeof fields === 'string') {
-      fieldsStr = fields;
-    } else {
-      fieldsStr = '*';
-    }
+    const request = { ...options, sortBy: options.sortBy ?? 'modifiedon' };
 
     // If autoPage is true, fetch all pages
+    let records: Record<string, unknown>[];
     if (autoPage) {
-      return this.queryAllPages({
-        objectType,
-        fields: fieldsStr,
-        query,
-        sortBy,
-        sortType,
-        showRealValue,
-        limit,
-        signal,
-      });
+      records = await this.queryAllPages(request);
+    } else {
+      const size = Math.min(pageSize, limit || MAX_PAGE_SIZE);
+      records = (await this.queryPage(request, page, size)).records;
     }
 
-    // Single page query
-    const body = {
-      objecttype: objectType,
-      fields: fieldsStr,
-      query: query || '',
-      sort_by: sortBy,
-      sort_type: sortType,
-      page_size: Math.min(pageSize, limit || 500),
-      page_number: page,
-      show_real_value: showRealValue ? 1 : 0,
-    };
-
-    const response = await this.request<{ data?: { Data?: Record<string, unknown>[] } }>({
-      method: 'POST',
-      endpoint: '/api/query',
-      body,
-      signal,
-    });
-
-    const records = response.data?.Data || [];
+    records = formatRecords(records, fields, responseFormat);
 
     return {
       records,
       total: records.length,
       success: true,
     };
+  }
+
+  /** One page of v3 records, unformatted */
+  async queryPage(options: QueryOptions, pageNumber: number, pageSize: number): Promise<QueryPage> {
+    const { signal } = options;
+    const body = buildQueryV3Body({ sortBy: 'modifiedon', ...options }, pageNumber, pageSize);
+    const response = await this.request({
+      method: 'POST',
+      endpoint: QUERY_V3_ENDPOINT,
+      body,
+      signal,
+    });
+    return readQueryV3Page(response);
   }
 
   async createRecord(
@@ -269,51 +254,16 @@ export class HTTPTransport implements Transport {
     };
   }
 
-  /**
-   * Fetches all pages of a query
-   */
-  private async queryAllPages(options: {
-    objectType: string;
-    fields: string;
-    query?: string;
-    sortBy: string;
-    sortType: string;
-    showRealValue: boolean;
-    limit?: number;
-    signal?: AbortSignal;
-  }): Promise<QueryResult> {
-    const { objectType, fields, query, sortBy, sortType, showRealValue, limit, signal } = options;
-    const maxPageSize = 500;
+  private async queryAllPages(options: QueryOptions): Promise<Record<string, unknown>[]> {
+    const { limit, signal } = options;
+    const pageSize = Math.min(options.pageSize ?? MAX_PAGE_SIZE, limit || MAX_PAGE_SIZE, MAX_PAGE_SIZE);
     const allRecords: Record<string, unknown>[] = [];
-    let currentPage = 1;
-    let hasMore = true;
 
-    while (hasMore) {
-      // Check for abort
-      if (signal?.aborted) {
-        break;
-      }
-
-      const body = {
-        objecttype: objectType,
-        fields,
-        query: query || '',
-        sort_by: sortBy,
-        sort_type: sortType,
-        page_size: maxPageSize,
-        page_number: currentPage,
-        show_real_value: showRealValue ? 1 : 0,
-      };
-
-      const response = await this.request<{ data?: { Data?: Record<string, unknown>[] } }>({
-        method: 'POST',
-        endpoint: '/api/query',
-        body,
-        signal,
-      });
-
-      const pageData = response.data?.Data || [];
-      allRecords.push(...pageData);
+    for (let pageNumber = 1; ; pageNumber++) {
+      throwIfAborted(signal);
+      const result = await this.queryPage(options, pageNumber, pageSize);
+      throwIfAborted(signal);
+      allRecords.push(...result.records);
 
       // Check if we've reached the limit
       if (limit && allRecords.length >= limit) {
@@ -321,19 +271,12 @@ export class HTTPTransport implements Transport {
         break;
       }
 
-      // Check if there are more pages
-      if (pageData.length < maxPageSize) {
-        hasMore = false;
-      } else {
-        currentPage++;
+      if (!hasMorePages(result, pageSize)) {
+        break;
       }
     }
 
-    return {
-      records: allRecords,
-      total: allRecords.length,
-      success: true,
-    };
+    return allRecords;
   }
 
   /**

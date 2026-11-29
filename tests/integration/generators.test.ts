@@ -7,15 +7,13 @@ import { erdBuilder, generateFireberryERD } from '../../src/utils/erdGenerator';
  * Integration tests for Schema Generator and ERD Generator
  * These tests require a valid FIREBERRY_TOKEN environment variable
  */
-describe('Schema Generator (Integration)', () => {
+const describeIntegration = process.env.FIREBERRY_TOKEN ? describe : describe.skip;
+
+describeIntegration('Schema Generator (Integration)', () => {
   let client: FireberryClient;
 
   beforeAll(() => {
-    const apiKey = process.env.FIREBERRY_TOKEN;
-    if (!apiKey) {
-      throw new Error('FIREBERRY_TOKEN environment variable is required for integration tests');
-    }
-    client = new FireberryClient({ apiKey });
+    client = new FireberryClient({ apiKey: process.env.FIREBERRY_TOKEN! });
   });
 
   describe('generateSchema', () => {
@@ -118,15 +116,11 @@ describe('Schema Generator (Integration)', () => {
   });
 });
 
-describe('ERD Generator (Integration)', () => {
+describeIntegration('ERD Generator (Integration)', () => {
   let client: FireberryClient;
 
   beforeAll(() => {
-    const apiKey = process.env.FIREBERRY_TOKEN;
-    if (!apiKey) {
-      throw new Error('FIREBERRY_TOKEN environment variable is required for integration tests');
-    }
-    client = new FireberryClient({ apiKey });
+    client = new FireberryClient({ apiKey: process.env.FIREBERRY_TOKEN! });
   });
 
   describe('generateFireberryERD', () => {

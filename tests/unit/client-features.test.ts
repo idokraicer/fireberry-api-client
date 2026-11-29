@@ -13,7 +13,7 @@ describe('FireberryClient New Features', () => {
       ok: status >= 200 && status < 300,
       status,
       headers: new Headers({ 'content-type': 'application/json' }),
-      json: () => Promise.resolve({ data: { Data: data } }),
+      json: () => Promise.resolve({ data: data }),
     });
   };
 
@@ -93,7 +93,7 @@ describe('FireberryClient New Features', () => {
               ok: true,
               status: 200,
               headers: new Headers({ 'content-type': 'application/json' }),
-              json: () => Promise.resolve({ data: { Data: [] } }),
+              json: () => Promise.resolve({ data: [] }),
             });
           }, 10);
         });
@@ -108,9 +108,9 @@ describe('FireberryClient New Features', () => {
     it('should return results in same order as input', async () => {
       // Return data with different delays to ensure order is preserved
       const queries = [
-        { objectType: '1', fields: ['id'], autoPage: false },
-        { objectType: '2', fields: ['id'], autoPage: false },
-        { objectType: '3', fields: ['id'], autoPage: false },
+        { objectType: '1', fields: ['type'], autoPage: false },
+        { objectType: '2', fields: ['type'], autoPage: false },
+        { objectType: '3', fields: ['type'], autoPage: false },
       ];
 
       mockFetch
@@ -120,7 +120,7 @@ describe('FireberryClient New Features', () => {
               ok: true,
               status: 200,
               headers: new Headers({ 'content-type': 'application/json' }),
-              json: () => Promise.resolve({ data: { Data: [{ type: 'first' }] } }),
+              json: () => Promise.resolve({ data: [{ type: 'first' }] }),
             }), 30);
           });
         })
@@ -130,7 +130,7 @@ describe('FireberryClient New Features', () => {
               ok: true,
               status: 200,
               headers: new Headers({ 'content-type': 'application/json' }),
-              json: () => Promise.resolve({ data: { Data: [{ type: 'second' }] } }),
+              json: () => Promise.resolve({ data: [{ type: 'second' }] }),
             }), 10);
           });
         })
@@ -140,7 +140,7 @@ describe('FireberryClient New Features', () => {
               ok: true,
               status: 200,
               headers: new Headers({ 'content-type': 'application/json' }),
-              json: () => Promise.resolve({ data: { Data: [{ type: 'third' }] } }),
+              json: () => Promise.resolve({ data: [{ type: 'third' }] }),
             }), 20);
           });
         });
@@ -172,7 +172,7 @@ describe('FireberryClient New Features', () => {
               ok: true,
               status: 200,
               headers: new Headers({ 'content-type': 'application/json' }),
-              json: () => Promise.resolve({ data: { Data: [] } }),
+              json: () => Promise.resolve({ data: [] }),
             });
           }, 10);
         });
@@ -318,7 +318,7 @@ describe('FireberryClient New Features', () => {
       }
 
       const requestBody = JSON.parse(mockFetch.mock.calls[0][1].body);
-      expect(requestBody.page_size).toBe(500);
+      expect(requestBody.pageSize).toBe(500);
     });
   });
 
@@ -335,7 +335,7 @@ describe('FireberryClient New Features', () => {
               ok: true,
               status: 200,
               headers: new Headers({ 'content-type': 'application/json' }),
-              json: () => Promise.resolve({ data: { Data: mockData } }),
+              json: () => Promise.resolve({ data: mockData }),
             });
           }, 50);
         });
@@ -364,8 +364,8 @@ describe('FireberryClient New Features', () => {
 
       // Fire 2 different queries simultaneously
       const [result1, result2] = await Promise.all([
-        client.query({ objectType: '1', fields: ['id'], autoPage: false }),
-        client.query({ objectType: '2', fields: ['id'], autoPage: false }),
+        client.query({ objectType: '1', fields: ['type'], autoPage: false }),
+        client.query({ objectType: '2', fields: ['type'], autoPage: false }),
       ]);
 
       // Should make two API calls
@@ -382,10 +382,10 @@ describe('FireberryClient New Features', () => {
         .mockReturnValueOnce(createMockResponse([{ call: 2 }]));
 
       // First query
-      const result1 = await client.query({ objectType: '1', fields: ['id'], autoPage: false });
+      const result1 = await client.query({ objectType: '1', fields: ['call'], autoPage: false });
 
       // Second identical query after first completes
-      const result2 = await client.query({ objectType: '1', fields: ['id'], autoPage: false });
+      const result2 = await client.query({ objectType: '1', fields: ['call'], autoPage: false });
 
       // Should make two API calls (not deduplicated since they're sequential)
       expect(mockFetch).toHaveBeenCalledTimes(2);

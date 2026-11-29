@@ -12,6 +12,12 @@ import {
 import { QueryBuilder } from './utils/queryBuilder';
 import { createTransport, createMetadataTransport, isMetadataAvailable } from './utils/transport';
 import { HTTPTransport } from './transport/http';
+import {
+  MAX_PAGE_SIZE,
+  formatRecords,
+  hasMorePages,
+  throwIfAborted,
+} from './query/v3';
 
 // Import API modules
 import { MetadataAPI } from './api/metadata';
@@ -51,7 +57,9 @@ function generateQueryCacheKey(options: QueryOptions): string {
     options.page?.toString() || '1',
     options.pageSize?.toString() || '500',
     options.showRealValue !== false ? '1' : '0',
-    options.autoPage !== false ? '1' : '0',
+    (options.autoPage ?? options.page === undefined) ? '1' : '0',
+    options.filter ? JSON.stringify(options.filter) : '',
+    options.responseFormat || '',
   ];
   return parts.join('|');
 }
@@ -95,6 +103,7 @@ export class FireberryClient {
     cacheQueryResults: boolean;
     queryResultCacheTTL: number;
     invalidateCacheOnMutation: boolean;
+    responseFormat: 'legacy' | 'v3';
   };
   private readonly cacheStore: CacheStore;
   private readonly inFlightQueries: Map<string, Promise<QueryResult>> = new Map();
@@ -132,6 +141,7 @@ export class FireberryClient {
       cacheQueryResults: config.cacheQueryResults || false,
       queryResultCacheTTL: config.queryResultCacheTTL || 60000, // 1 minute default
       invalidateCacheOnMutation: config.invalidateCacheOnMutation ?? true, // Smart cache invalidation enabled by default
+      responseFormat: config.responseFormat ?? 'legacy',
     };
 
     // Initialize cache store
@@ -462,7 +472,8 @@ export class FireberryClient {
   async *queryStream(
     options: Omit<QueryOptions, 'autoPage'>,
   ): AsyncGenerator<QueryResult, void, undefined> {
-    const { objectType, fields, query, sortBy = 'modifiedon', sortType = 'desc', limit, pageSize = 500, showRealValue = true, signal } = options;
+    const { objectType, fields, limit, pageSize = MAX_PAGE_SIZE, signal } = options;
+    const responseFormat = options.responseFormat ?? this.normalizedConfig.responseFormat;
 
     // Normalize fields to string
     let fieldsStr: string;
@@ -479,44 +490,21 @@ export class FireberryClient {
       fieldsStr = await this.expandStarFields(objectType, signal);
     }
 
-    let currentPage = 1;
+    // The page size stays fixed: changing it between pages would shift the offsets
+    const requestPageSize = Math.min(pageSize, limit || MAX_PAGE_SIZE, MAX_PAGE_SIZE);
     let totalFetched = 0;
-    let hasMore = true;
 
-    while (hasMore) {
-      // Check for abort
-      if (signal?.aborted) {
-        return;
-      }
+    for (let currentPage = 1; requestPageSize > 0; currentPage++) {
+      // A cancelled stream fails, so it cannot pass for a complete one
+      throwIfAborted(signal);
 
-      // Calculate page size for this request
-      const requestPageSize = limit
-        ? Math.min(pageSize, limit - totalFetched)
-        : pageSize;
-
-      if (requestPageSize <= 0) {
-        return;
-      }
-
-      const body = {
-        objecttype: objectType,
-        fields: fieldsStr,
-        query: query || '',
-        sort_by: sortBy,
-        sort_type: sortType,
-        page_size: requestPageSize,
-        page_number: currentPage,
-        show_real_value: showRealValue ? 1 : 0,
-      };
-
-      const response = await this.request<{ data?: { Data?: Record<string, unknown>[] } }>({
-        method: 'POST',
-        endpoint: '/api/query',
-        body,
-        signal,
-      });
-
-      const records = response.data?.Data || [];
+      const page = await this.transport.queryPage(
+        { ...options, objectType, fields: fieldsStr, sortBy: options.sortBy ?? 'modifiedon' },
+        currentPage,
+        requestPageSize,
+      );
+      const kept = limit ? page.records.slice(0, limit - totalFetched) : page.records;
+      const records = formatRecords(kept, fieldsStr, responseFormat);
       totalFetched += records.length;
 
       yield {
@@ -527,10 +515,8 @@ export class FireberryClient {
       };
 
       // Check if there are more pages
-      if (records.length < requestPageSize || (limit && totalFetched >= limit)) {
-        hasMore = false;
-      } else {
-        currentPage++;
+      if (!hasMorePages(page, requestPageSize) || (limit && totalFetched >= limit)) {
+        return;
       }
     }
   }
@@ -613,6 +599,7 @@ export class FireberryClient {
     return this.transport.query({
       ...options,
       fields: fieldsStr,
+      responseFormat: options.responseFormat ?? this.normalizedConfig.responseFormat,
     });
   }
 
@@ -629,7 +616,8 @@ export class FireberryClient {
     }
 
     // Fetch metadata to get all field names
-    const fieldsResult = await this.metadata.getFields(objectType, signal);
+    // Only names are needed, so skip the per-lookup metadata requests
+    const fieldsResult = await this.metadata.getFields(objectType, { includeLookupRelations: false, signal });
     const allFieldNames = fieldsResult.fields.map((f) => f.fieldName);
 
     // Filter out excluded fields

@@ -182,7 +182,8 @@ describe('SDKTransport - Query Response Parsing', () => {
     mockQueryFn = vi.fn();
 
     const mockAPI: FireberrySDKAPI = {
-      query: mockQueryFn,
+      query: vi.fn(),
+      v3: { query: mockQueryFn },
       create: vi.fn(),
       update: vi.fn(),
       delete: vi.fn(),
@@ -198,110 +199,76 @@ describe('SDKTransport - Query Response Parsing', () => {
     transport = new SDKTransport({ sdk: mockSDKClient });
   });
 
-  it('should correctly parse SDK response with Columns and Data structure', async () => {
-    // Mock the actual Fireberry SDK response structure (as shown by the user)
+  it('should parse the Query v3 response', async () => {
     const mockResponse: SDKResponseData = {
       success: true,
       data: {
-        Columns: [
-          { name: 'Account ID', fieldname: 'accountid' },
-          { name: 'Account Name', fieldname: 'accountname' },
-        ],
-        Data: [
+        data: [
           { accountid: 'test-id-123', accountname: 'Test Account' },
           { accountid: 'test-id-456', accountname: 'Another Account' },
         ],
+        isLastPage: true,
       },
       isParentReady: true,
       requestId: 'test-request-id',
     };
-
     mockQueryFn.mockResolvedValue(mockResponse);
 
-    const result = await transport.query({
-      objectType: '1',
-      fields: '*',
-      query: '(accountname = Test)',
-    });
+    const result = await transport.query({ objectType: '1', fields: '*', query: '(accountname = Test)' });
 
-    expect(result.records).toHaveLength(2);
-    expect(result.records[0]).toEqual({ accountid: 'test-id-123', accountname: 'Test Account' });
-    expect(result.records[1]).toEqual({ accountid: 'test-id-456', accountname: 'Another Account' });
+    expect(result.records).toEqual([
+      { accountid: 'test-id-123', accountname: 'Test Account' },
+      { accountid: 'test-id-456', accountname: 'Another Account' },
+    ]);
   });
 
-  it('should return empty array when Data is empty', async () => {
-    // Mock SDK response with empty Data array
+  it('should return empty array when the page is empty', async () => {
     const mockResponse: SDKResponseData = {
       success: true,
-      data: {
-        Columns: [
-          { name: 'Account ID', fieldname: 'accountid' },
-        ],
-        Data: [],
-      },
+      data: { data: [], isLastPage: true },
       isParentReady: true,
       requestId: 'test-request-id',
     };
-
     mockQueryFn.mockResolvedValue(mockResponse);
 
-    const result = await transport.query({
-      objectType: '1',
-      fields: '*',
-      query: '(accountname = NonExistent)',
-    });
+    const result = await transport.query({ objectType: '1', fields: '*' });
 
-    expect(result.records).toHaveLength(0);
     expect(result.records).toEqual([]);
   });
 
   it('should handle array response format', async () => {
-    // Mock SDK response as direct array
     const mockResponse: SDKResponseData = {
       success: true,
-      data: [
-        { accountid: 'test-id-789', accountname: 'Array Format Account' },
-      ],
+      data: [{ accountid: 'test-id-789', accountname: 'Array Format Account' }],
       isParentReady: true,
       requestId: 'test-request-id',
     };
-
     mockQueryFn.mockResolvedValue(mockResponse);
 
-    const result = await transport.query({
-      objectType: '1',
-      fields: '*',
-    });
+    const result = await transport.query({ objectType: '1', fields: '*' });
 
-    expect(result.records).toHaveLength(1);
-    expect(result.records[0]).toEqual({ accountid: 'test-id-789', accountname: 'Array Format Account' });
+    expect(result.records).toEqual([{ accountid: 'test-id-789', accountname: 'Array Format Account' }]);
   });
 
-  it('should not treat Columns object as a record', async () => {
-    // This is the bug scenario - ensure Columns metadata is not returned as a record
+  it('should reject a response without a record array', async () => {
     const mockResponse: SDKResponseData = {
       success: true,
-      data: {
-        Columns: [
-          { name: 'Field', fieldname: 'field' },
-        ],
-        Data: [],
-      },
+      data: { Columns: [{ name: 'Field', fieldname: 'field' }], Data: [] },
       isParentReady: true,
       requestId: 'test-request-id',
     };
-
     mockQueryFn.mockResolvedValue(mockResponse);
 
-    const result = await transport.query({
-      objectType: '1',
-      fields: '*',
+    await expect(transport.query({ objectType: '1', fields: '*' })).rejects.toThrow(/data array/);
+  });
+
+  it('should reject when the SDK reports a failure', async () => {
+    mockQueryFn.mockResolvedValue({
+      success: false,
+      data: {},
+      error: { data: { Message: 'Invalid field: x' }, status: 400, statusText: 'Bad Request' },
     });
 
-    // Should return empty array, NOT the Columns object
-    expect(result.records).toHaveLength(0);
-    expect(result.records).not.toContainEqual(
-      expect.objectContaining({ Columns: expect.anything() })
-    );
+    await expect(transport.query({ objectType: '1', fields: ['x'] })).rejects.toThrow(/Invalid field/);
   });
 });

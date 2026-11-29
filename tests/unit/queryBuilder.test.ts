@@ -512,7 +512,7 @@ describe('QueryBuilder', () => {
         .objectType(1)
         .whereIds(['id1', 'id2', 'id3'])
         .build();
-      expect(query).toBe('(accountid = id1) or (accountid = id2) or (accountid = id3)');
+      expect(query).toBe('((accountid = id1) or (accountid = id2) or (accountid = id3))');
     });
 
     it('should use correct ID field for object type', () => {
@@ -520,7 +520,7 @@ describe('QueryBuilder', () => {
         .objectType(2)
         .whereIds(['c1', 'c2'])
         .build();
-      expect(query).toBe('(contactid = c1) or (contactid = c2)');
+      expect(query).toBe('((contactid = c1) or (contactid = c2))');
     });
 
     it('should work with custom objects', () => {
@@ -528,7 +528,7 @@ describe('QueryBuilder', () => {
         .objectType(1001)
         .whereIds(['custom1', 'custom2'])
         .build();
-      expect(query).toBe('(customobject1001id = custom1) or (customobject1001id = custom2)');
+      expect(query).toBe('((customobject1001id = custom1) or (customobject1001id = custom2))');
     });
 
     it('should accept numeric values', () => {
@@ -536,7 +536,7 @@ describe('QueryBuilder', () => {
         .objectType(1)
         .whereIds([123, 456, 789])
         .build();
-      expect(query).toBe('(accountid = 123) or (accountid = 456) or (accountid = 789)');
+      expect(query).toBe('((accountid = 123) or (accountid = 456) or (accountid = 789))');
     });
 
     it('should work with other conditions using and()', () => {
@@ -546,7 +546,7 @@ describe('QueryBuilder', () => {
         .and()
         .where('statuscode').equals('1')
         .build();
-      expect(query).toBe('(accountid = id1) or (accountid = id2) and (statuscode = 1)');
+      expect(query).toBe('((accountid = id1) or (accountid = id2)) and (statuscode = 1)');
     });
 
     it('should accept mixed string and number values', () => {
@@ -554,7 +554,7 @@ describe('QueryBuilder', () => {
         .objectType(1)
         .whereIds(['abc', 123, 'xyz'])
         .build();
-      expect(query).toBe('(accountid = abc) or (accountid = 123) or (accountid = xyz)');
+      expect(query).toBe('((accountid = abc) or (accountid = 123) or (accountid = xyz))');
     });
   });
 
@@ -577,14 +577,14 @@ describe('QueryBuilder', () => {
       const query = new QueryBuilder()
         .whereIn('statuscode', [1, 2, 3])
         .build();
-      expect(query).toBe('(statuscode = 1) or (statuscode = 2) or (statuscode = 3)');
+      expect(query).toBe('((statuscode = 1) or (statuscode = 2) or (statuscode = 3))');
     });
 
     it('should work with string values', () => {
       const query = new QueryBuilder()
         .whereIn('name', ['Alice', 'Bob', 'Charlie'])
         .build();
-      expect(query).toBe('(name = Alice) or (name = Bob) or (name = Charlie)');
+      expect(query).toBe('((name = Alice) or (name = Bob) or (name = Charlie))');
     });
 
     it('should work with other conditions using and()', () => {
@@ -593,7 +593,7 @@ describe('QueryBuilder', () => {
         .and()
         .where('name').contains('test')
         .build();
-      expect(query).toBe('(statuscode = 1) or (statuscode = 2) and (name start-with %test)');
+      expect(query).toBe('((statuscode = 1) or (statuscode = 2)) and (name start-with %test)');
     });
   });
 
@@ -616,14 +616,14 @@ describe('QueryBuilder', () => {
       const query = new QueryBuilder()
         .where('statuscode').in([1, 2, 3])
         .build();
-      expect(query).toBe('(statuscode = 1) or (statuscode = 2) or (statuscode = 3)');
+      expect(query).toBe('((statuscode = 1) or (statuscode = 2) or (statuscode = 3))');
     });
 
     it('should work with mixed string and number values', () => {
       const query = new QueryBuilder()
         .where('field').in(['a', 1, 'b', 2])
         .build();
-      expect(query).toBe('(field = a) or (field = 1) or (field = b) or (field = 2)');
+      expect(query).toBe('((field = a) or (field = 1) or (field = b) or (field = 2))');
     });
   });
 

@@ -7,7 +7,7 @@ A standalone, framework-agnostic TypeScript/JavaScript client for the Fireberry 
 - Full TypeScript support with comprehensive type definitions
 - Zero runtime dependencies (uses native `fetch`)
 - Supports both ESM and CommonJS
-- **SDK integration** - works with `@fireberry/sdk` for iframe-based plugins and widgets
+- **SDK integration** - works with `@fireberry/sdk` 0.3.0+ for iframe-based plugins and widgets
 - Automatic retry on rate limits (429)
 - Optional metadata and query result caching
 - Smart cache invalidation on mutations (auto-clears query cache when records are modified)
@@ -108,6 +108,9 @@ const client = new FireberryClient({
   cacheQueryResults: false,      // Optional, enable query result caching
   queryResultCacheTTL: 60000,    // Optional, query cache TTL in ms (1 min default)
   invalidateCacheOnMutation: true, // Optional, auto-clear query cache on create/update/delete (default: true)
+
+  // Query results
+  responseFormat: 'legacy',      // Optional, 'legacy' (default) or 'v3'
 });
 ```
 
@@ -118,6 +121,17 @@ const client = new FireberryClient({
 - **Hybrid mode**: Pass both `apiKey` and `sdk` - CRUD via SDK, metadata via API
 
 ### Query Records
+
+All queries run on Fireberry Query v3 (`POST /api/v3/query`). The legacy query endpoint is being retired and is no longer used.
+
+- **Query strings** in the syntax below are converted to a v3 filter. A string that cannot be converted (unknown operator, unbalanced parentheses, missing `and`/`or`, or a nesting that expands past 100 filter groups) throws `INVALID_REQUEST`.
+- **Grouping:** `and` binds tighter than `or`: `a or b and c` means `a or (b and c)`. QueryBuilder's `whereIn`, `whereIds` and `in()` are always kept as one set, and conditions with no `and()`/`or()` between them are ANDed.
+- **Dates:** a value without a time means the whole day (`=` inside it, `!=` outside it, `>` after it, `<=` up to its end). A value with a time is compared exactly. Timezone suffixes are ignored by Fireberry.
+- **Paging:** `query()` returns all pages unless you ask for one with `page` (or `queryBuilder().page()`) or set `autoPage: false`. A cancelled query rejects instead of returning part of the records.
+- **Raw v3 filters:** pass `filter` (v3 condition groups) for `between`, `not-in` or `userid`.
+- **Response format:** by default records keep the legacy shape (requested fields only, lower-case GUIDs, dates without `Z`). With `fields: '*'` label fields such as `ownername` are included. One difference from the legacy endpoint: requesting only a label (`ownername`) no longer returns its base field (`ownerid`), so request both, and an empty label requested alone is `null` rather than `''`. Pass `responseFormat: 'v3'`, per query or in the client config, for records as v3 returns them.
+- **`showRealValue`** is deprecated and has no effect: v3 returns raw values, plus label fields.
+- **SDK mode** needs `@fireberry/sdk` 0.3.0 or newer (`sdk.api.v3.query`).
 
 ```typescript
 // Simple query - fields as array
@@ -175,7 +189,7 @@ const account = await client.queryBuilder()
 // Query multiple IDs with OR
 const accounts = await client.queryBuilder()
   .objectType(1)
-  .whereIds(['id1', 'id2', 'id3'])  // (accountid = id1) or (accountid = id2) or (accountid = id3)
+  .whereIds(['id1', 'id2', 'id3'])  // ((accountid = id1) or (accountid = id2) or (accountid = id3))
   .execute();
 
 // Works with any object type
@@ -212,7 +226,7 @@ const contact = await client.queryBuilder()
 // whereIn - query with multiple values (OR'd together)
 const accounts = await client.queryBuilder()
   .objectType(1)
-  .whereIn('statuscode', [1, 2, 3])  // (statuscode = 1) or (statuscode = 2) or (statuscode = 3)
+  .whereIn('statuscode', [1, 2, 3])  // ((statuscode = 1) or (statuscode = 2) or (statuscode = 3))
   .execute();
 
 // first() - return single record or null
@@ -846,26 +860,16 @@ Fireberry uses a custom query syntax:
 '(accountid_fullname start-with %Acme)' // Search Contact by Account name
 ```
 
-**Important:** Dropdown fields use IDs, not labels. Use `showRealValue: true` to get labels in responses.
+**Important:** Dropdown fields use IDs, not labels. To read a label, request the label field (for example `status` for `statuscode`).
 
-### Date Query Quirk
-
-The Fireberry API has a quirk with `<=` and pure date formats (YYYY-MM-DD). When you query `(createdon <= 2024-01-15)`, the API interprets this as `<= 2024-01-15 00:00:00`, which excludes records from January 15th.
-
-**The QueryBuilder automatically handles this:** When using `.lessThanOrEqual()` with a pure date, it converts to `< nextDay`:
+### Dates
 
 ```typescript
-// This query:
-.where('createdon').lessThanOrEqual('2024-01-15')
-// Becomes: (createdon < 2024-01-16)
-// Correctly includes all records from January 15th
-
-// Datetime values are passed through unchanged:
-.where('createdon').lessThanOrEqual('2024-01-15T23:59:59')
-// Becomes: (createdon <= 2024-01-15T23:59:59)
+'(createdon = 2024-01-15)'            // any time on January 15th
+'(createdon <= 2024-01-15)'           // up to the end of January 15th
+'(createdon > 2024-01-15)'            // January 16th onwards
+'(modifiedon > 2024-01-15T10:30:00)'  // after that instant
 ```
-
-If building raw query strings, use `< nextDay` instead of `<=` for "on or before" date queries.
 
 ## Development
 

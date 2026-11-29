@@ -36,6 +36,8 @@ export interface FireberryClientConfig {
   cacheTTL?: number;
   /** Enable query result caching (default: false) */
   cacheQueryResults?: boolean;
+  /** Shape of query records: `legacy` (default) or `v3`. See ResponseFormat */
+  responseFormat?: 'legacy' | 'v3';
   /** Query result cache TTL in milliseconds (default: 60000 = 1 minute) */
   queryResultCacheTTL?: number;
   /**

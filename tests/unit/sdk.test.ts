@@ -18,6 +18,14 @@ function createMockSDKAPI(): FireberrySDKAPI {
       isParentReady: true,
       requestId: 'test-request-id',
     }),
+    v3: {
+      query: vi.fn().mockResolvedValue({
+        success: true,
+        data: { data: [], isLastPage: true },
+        isParentReady: true,
+        requestId: 'test-request-id',
+      }),
+    },
     create: vi.fn().mockResolvedValue({
       success: true,
       data: { id: 'new-record-id' },
@@ -190,26 +198,32 @@ describe('SDK Adapter', () => {
           .pageSize(50)
           .execute();
 
-        expect(mockAPI.query).toHaveBeenCalledWith(1, {
-          fields: 'accountid,accountname',
-          query: '(statuscode = 1)',
-          page_size: 50,
+        expect(mockAPI.v3!.query).toHaveBeenCalledWith({
+          objectType: 1,
+          fields: [{ name: 'accountid' }, { name: 'accountname' }],
+          filter: [{ type: 'AND', conditions: [{ fieldName: 'statuscode', operator: 'eq', value: '1' }] }],
+          pageNumber: 1,
+          pageSize: 50,
         });
       });
 
-      it('should return SDK response', async () => {
-        const mockResponse: SDKResponseData = {
+      it('should return the SDK response with records as data.Data', async () => {
+        (mockAPI.v3!.query as ReturnType<typeof vi.fn>).mockResolvedValue({
           success: true,
-          data: { records: [{ accountid: '123', accountname: 'Test' }] },
+          data: { data: [{ accountid: '123', _id: '123' }], isLastPage: true },
           isParentReady: true,
           requestId: 'req-123',
-        };
-        (mockAPI.query as ReturnType<typeof vi.fn>).mockResolvedValue(mockResponse);
+        });
 
         const builder = new SDKQueryBuilder(mockAPI, 1);
         const result = await builder.select('accountid').execute();
 
-        expect(result).toEqual(mockResponse);
+        expect(result).toEqual({
+          success: true,
+          data: { Data: [{ accountid: '123' }] },
+          isParentReady: true,
+          requestId: 'req-123',
+        });
       });
     });
 
@@ -321,7 +335,7 @@ describe('SDK Adapter', () => {
         .where('statuscode').equals('1')
         .execute();
 
-      expect(mockClient.api.query).toHaveBeenCalled();
+      expect(mockClient.api.v3!.query).toHaveBeenCalled();
     });
   });
 
@@ -391,7 +405,7 @@ describe('SDK Adapter', () => {
           .select('accountid')
           .execute();
 
-        expect(mockClient.api.query).toHaveBeenCalled();
+        expect(mockClient.api.v3!.query).toHaveBeenCalled();
       });
     });
 
@@ -553,9 +567,9 @@ describe('SDK Adapter Integration', () => {
       ];
 
       const mockAPI = createMockSDKAPI();
-      (mockAPI.query as ReturnType<typeof vi.fn>).mockResolvedValue({
+      (mockAPI.v3!.query as ReturnType<typeof vi.fn>).mockResolvedValue({
         success: true,
-        data: { records: mockRecords },
+        data: { data: mockRecords, isLastPage: true },
         isParentReady: true,
         requestId: 'req-123',
       });
@@ -581,12 +595,13 @@ describe('SDK Adapter Integration', () => {
         .execute();
 
       expect(result.success).toBe(true);
-      expect(result.data.records).toEqual(mockRecords);
+      expect(result.data.Data).toEqual(mockRecords);
 
       // Verify the API was called correctly
-      expect(mockAPI.query).toHaveBeenCalledWith(1, expect.objectContaining({
-        query: '(statuscode = 1)',
-        page_size: 100,
+      expect(mockAPI.v3!.query).toHaveBeenCalledWith(expect.objectContaining({
+        objectType: 1,
+        filter: [{ type: 'AND', conditions: [{ fieldName: 'statuscode', operator: 'eq', value: '1' }] }],
+        pageSize: 100,
       }));
     });
 
@@ -614,8 +629,17 @@ describe('SDK Adapter Integration', () => {
 
       await builder.execute();
 
-      expect(mockAPI.query).toHaveBeenCalledWith(1, expect.objectContaining({
-        query: '(statuscode = 1) and (ownerid = user-123) and (accountname start-with %Corp)',
+      expect(mockAPI.v3!.query).toHaveBeenCalledWith(expect.objectContaining({
+        filter: [
+          {
+            type: 'AND',
+            conditions: [
+              { fieldName: 'statuscode', operator: 'eq', value: '1' },
+              { fieldName: 'ownerid', operator: 'eq', value: 'user-123' },
+              { fieldName: 'accountname', operator: 'start-with', value: '%Corp' },
+            ],
+          },
+        ],
       }));
     });
   });
@@ -650,8 +674,8 @@ describe('SDK Adapter Integration', () => {
       builder.where('ownerid').equals(enhanced.userId!);
       await builder.execute();
 
-      expect(mockClient.api.query).toHaveBeenCalledWith(1, expect.objectContaining({
-        query: '(ownerid = user-123)',
+      expect(mockClient.api.v3!.query).toHaveBeenCalledWith(expect.objectContaining({
+        filter: [{ type: 'AND', conditions: [{ fieldName: 'ownerid', operator: 'eq', value: 'user-123' }] }],
       }));
     });
 
@@ -663,7 +687,7 @@ describe('SDK Adapter Integration', () => {
       const objectType = enhanced.recordType!;
       await enhanced.query(objectType).select('*').execute();
 
-      expect(mockClient.api.query).toHaveBeenCalledWith(1, expect.anything());
+      expect(mockClient.api.v3!.query).toHaveBeenCalledWith(expect.objectContaining({ objectType: 1 }));
     });
   });
 });
