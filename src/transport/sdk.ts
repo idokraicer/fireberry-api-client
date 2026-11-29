@@ -14,7 +14,7 @@ import type { FireberrySDKClient } from '../types/sdk';
 import { FireberryError, FireberryErrorCode } from '../errors';
 import { chunkArray } from '../utils/helpers';
 import { queryV3ViaSDK } from '../query/sdkV3';
-import { MAX_PAGE_SIZE, buildQueryV3Body, formatRecords, hasMorePages, type QueryPage } from '../query/v3';
+import { MAX_PAGE_SIZE, buildQueryV3Body, formatRecords, hasMorePages, throwIfAborted, type QueryPage } from '../query/v3';
 
 /** Maximum records per batch operation */
 const BATCH_SIZE = 20;
@@ -49,7 +49,7 @@ export class SDKTransport implements Transport {
       limit,
       page = 1,
       pageSize = MAX_PAGE_SIZE,
-      autoPage = true,
+      autoPage = options.page === undefined,
       responseFormat,
     } = options;
     const request = { ...options, sortBy };
@@ -71,7 +71,8 @@ export class SDKTransport implements Transport {
     };
   }
 
-  private async queryPage(options: QueryOptions, pageNumber: number, pageSize: number): Promise<QueryPage> {
+  /** One page of v3 records, unformatted */
+  async queryPage(options: QueryOptions, pageNumber: number, pageSize: number): Promise<QueryPage> {
     const body = buildQueryV3Body(options, pageNumber, pageSize);
     const { response, page } = await queryV3ViaSDK(this.sdk.api, body);
 
@@ -263,11 +264,13 @@ export class SDKTransport implements Transport {
 
   private async queryAllPages(options: QueryOptions): Promise<Record<string, unknown>[]> {
     const { limit, signal } = options;
-    const pageSize = Math.min(options.pageSize ?? MAX_PAGE_SIZE, MAX_PAGE_SIZE);
+    const pageSize = Math.min(options.pageSize ?? MAX_PAGE_SIZE, limit || MAX_PAGE_SIZE, MAX_PAGE_SIZE);
     const allRecords: Record<string, unknown>[] = [];
 
-    for (let pageNumber = 1; !signal?.aborted; pageNumber++) {
+    for (let pageNumber = 1; ; pageNumber++) {
+      throwIfAborted(signal);
       const page = await this.queryPage(options, pageNumber, pageSize);
+      throwIfAborted(signal);
       allRecords.push(...page.records);
 
       if (limit && allRecords.length >= limit) {

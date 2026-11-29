@@ -33,6 +33,13 @@ export interface Transport {
    */
   query(options: QueryOptions): Promise<QueryResult>;
 
+  /** One page of v3 records, unformatted. Used for streaming */
+  queryPage(
+    options: QueryOptions,
+    pageNumber: number,
+    pageSize: number,
+  ): Promise<{ records: Record<string, unknown>[]; isLastPage?: boolean }>;
+
   /**
    * Create a record
    */

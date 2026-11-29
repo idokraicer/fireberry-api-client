@@ -23,6 +23,7 @@ import {
   buildQueryV3Body,
   formatRecords,
   hasMorePages,
+  throwIfAborted,
   readQueryV3Page,
   type QueryPage,
 } from '../query/v3';
@@ -94,15 +95,13 @@ export class HTTPTransport implements Transport {
   async query(options: QueryOptions): Promise<QueryResult> {
     const {
       fields,
-      sortBy = 'modifiedon',
       limit,
       page = 1,
       pageSize = MAX_PAGE_SIZE,
-      autoPage = true,
+      autoPage = options.page === undefined,
       responseFormat,
-      signal,
     } = options;
-    const request = { ...options, sortBy };
+    const request = { ...options, sortBy: options.sortBy ?? 'modifiedon' };
 
     // If autoPage is true, fetch all pages
     let records: Record<string, unknown>[];
@@ -110,7 +109,7 @@ export class HTTPTransport implements Transport {
       records = await this.queryAllPages(request);
     } else {
       const size = Math.min(pageSize, limit || MAX_PAGE_SIZE);
-      records = (await this.queryPage(buildQueryV3Body(request, page, size), signal)).records;
+      records = (await this.queryPage(request, page, size)).records;
     }
 
     records = formatRecords(records, fields, responseFormat);
@@ -122,7 +121,10 @@ export class HTTPTransport implements Transport {
     };
   }
 
-  private async queryPage(body: unknown, signal?: AbortSignal): Promise<QueryPage> {
+  /** One page of v3 records, unformatted */
+  async queryPage(options: QueryOptions, pageNumber: number, pageSize: number): Promise<QueryPage> {
+    const { signal } = options;
+    const body = buildQueryV3Body({ sortBy: 'modifiedon', ...options }, pageNumber, pageSize);
     const response = await this.request({
       method: 'POST',
       endpoint: QUERY_V3_ENDPOINT,
@@ -254,10 +256,13 @@ export class HTTPTransport implements Transport {
 
   private async queryAllPages(options: QueryOptions): Promise<Record<string, unknown>[]> {
     const { limit, signal } = options;
+    const pageSize = Math.min(options.pageSize ?? MAX_PAGE_SIZE, limit || MAX_PAGE_SIZE, MAX_PAGE_SIZE);
     const allRecords: Record<string, unknown>[] = [];
 
-    for (let pageNumber = 1; !signal?.aborted; pageNumber++) {
-      const result = await this.queryPage(buildQueryV3Body(options, pageNumber, MAX_PAGE_SIZE), signal);
+    for (let pageNumber = 1; ; pageNumber++) {
+      throwIfAborted(signal);
+      const result = await this.queryPage(options, pageNumber, pageSize);
+      throwIfAborted(signal);
       allRecords.push(...result.records);
 
       // Check if we've reached the limit
@@ -266,7 +271,7 @@ export class HTTPTransport implements Transport {
         break;
       }
 
-      if (!hasMorePages(result, MAX_PAGE_SIZE)) {
+      if (!hasMorePages(result, pageSize)) {
         break;
       }
     }

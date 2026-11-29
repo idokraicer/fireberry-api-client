@@ -258,8 +258,7 @@ describe('queries use Query v3', () => {
         {
           type: 'AND',
           conditions: [
-            // legacy `>` means after that whole day
-            { fieldName: 'modifiedon', operator: 'ge', value: '2026-03-02' },
+            { fieldName: 'modifiedon', operator: 'gt', value: since },
             { fieldName: 'modifiedon', operator: 'lt', value: until },
           ],
         },
@@ -283,6 +282,39 @@ describe('queries use Query v3', () => {
       expect(records[0].createdon).toBe('2026-01-20T19:31:44');
       // lookup values become target_fireberry_id
       expect(records[0].ownerid).toBe(OTHER.toLowerCase());
+    });
+  });
+
+  describe('pages', () => {
+    const rows = (n: number) => Array.from({ length: n }, () => ({ accountid: 'x' }));
+
+    it('returns only the page asked for with query({ page })', async () => {
+      mockFetch.mockImplementationOnce(() => page(rows(500), false)).mockImplementation(() => page([]));
+      await client.query({ objectType: '1', fields: ['accountid'], page: 3 });
+      expect(calls().map((c) => c.body.pageNumber)).toEqual([3]);
+    });
+
+    it('returns only the page asked for with queryBuilder().page()', async () => {
+      mockFetch.mockImplementationOnce(() => page(rows(10), false)).mockImplementation(() => page([]));
+      await client.queryBuilder().objectType(1).select('accountid').limit(10).page(2).execute();
+      expect(calls().map((c) => [c.body.pageNumber, c.body.pageSize])).toEqual([[2, 10]]);
+    });
+
+    it('does not fetch 500 records for first()', async () => {
+      mockFetch.mockImplementationOnce(() => page(rows(1), false)).mockImplementation(() => page([]));
+      await client.queryBuilder().objectType(1).select('accountid').first();
+      expect(calls().map((c) => c.body.pageSize)).toEqual([1]);
+    });
+
+    it('rejects a cancelled auto-paged query instead of returning part of it', async () => {
+      const controller = new AbortController();
+      mockFetch.mockImplementation(() => {
+        controller.abort();
+        return page(rows(500), false);
+      });
+      await expect(
+        client.query({ objectType: '1', fields: ['accountid'], signal: controller.signal }),
+      ).rejects.toThrow(/abort/i);
     });
   });
 
@@ -350,6 +382,15 @@ describe('SDK mode uses sdk.api.v3.query', () => {
     const { records } = await new FireberryClient({ sdk: sdkWith(v3).sdk }).query({ objectType: '1', fields: ['accountid'] });
     expect(records).toEqual([{ accountid: ID.toLowerCase() }]);
     expect(v3).toHaveBeenCalledTimes(1);
+  });
+
+  it('streams through the SDK in SDK-only mode', async () => {
+    const v3 = vi.fn().mockResolvedValue({ success: true, data: { data: [{ accountid: ID }], isLastPage: true } });
+    const batches = [];
+    for await (const batch of new FireberryClient({ sdk: sdkWith(v3).sdk }).queryStream({ objectType: '1', fields: ['accountid'] })) {
+      batches.push(...batch.records);
+    }
+    expect(batches).toEqual([{ accountid: ID.toLowerCase() }]);
   });
 
   it('asks for a newer SDK instead of falling back to the legacy query', async () => {

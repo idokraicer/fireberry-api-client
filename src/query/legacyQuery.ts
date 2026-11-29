@@ -1,10 +1,9 @@
 /**
- * Converts a legacy Fireberry query string into a Query v3 filter.
+ * Converts a query string into a Query v3 filter.
  *
  * v3 accepts only an AND of groups, each group all-AND or all-OR, and groups cannot nest.
- * The string is parsed into a tree and rewritten into that form. Where the legacy endpoint
- * read a string differently from the obvious, the converted filter keeps the legacy meaning
- * (each verified against the live API).
+ * The string is parsed into a tree and rewritten into that form. `and` binds tighter than
+ * `or`.
  */
 import { FireberryError, FireberryErrorCode } from '../errors';
 import type { QueryV3Condition, QueryV3FilterGroup, QueryV3Operator } from '../types/query';
@@ -36,8 +35,8 @@ function fail(reason: string, query: string): never {
   });
 }
 
-/** `2026-03-22`, optionally with a time and zone; the first group is the day */
-const DATE_VALUE = /^(\d{4}-\d{2}-\d{2})(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+/** A date with no time, such as `2026-03-22` */
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 function nextDay(day: string): string {
   return new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
@@ -49,25 +48,26 @@ const leaf = (fieldName: string, operator: QueryV3Operator, value?: string): Nod
 });
 
 /**
- * On the legacy endpoint `>`, `=` and `!=` compare a date by day only; `<`, `<=` and `>=`
- * use the time, as v3 does. The first three are rewritten with `ge`/`lt` ranges, because
- * v3 date `ne` never matches and an OR of date `eq` matches too much.
+ * A date without a time means the whole day: `=`, `!=`, `>` and `<=` are rewritten as
+ * `ge`/`lt` ranges (v3 date `ne` without a time never matches). A value with a time is
+ * compared exactly.
  */
 function toNode(fieldName: string, operator: QueryV3Operator, value: string): Node {
-  const day = DATE_VALUE.exec(value)?.[1];
-  if (day) {
+  if (DAY.test(value)) {
+    const from = () => leaf(fieldName, 'ge', nextDay(value));
+    const until = () => leaf(fieldName, 'lt', nextDay(value));
     if (operator === 'gt') {
-      return leaf(fieldName, 'ge', nextDay(day));
+      return from();
+    }
+    if (operator === 'le') {
+      return until();
     }
     if (operator === 'eq') {
-      return { kind: 'and', children: [leaf(fieldName, 'ge', day), leaf(fieldName, 'lt', nextDay(day))] };
+      return { kind: 'and', children: [leaf(fieldName, 'ge', value), until()] };
     }
     if (operator === 'ne') {
-      // Legacy `!=` also returns records with no date
-      return {
-        kind: 'or',
-        children: [leaf(fieldName, 'lt', day), leaf(fieldName, 'ge', nextDay(day)), leaf(fieldName, 'is-null')],
-      };
+      // `!=` also matches records with no date
+      return { kind: 'or', children: [leaf(fieldName, 'lt', value), from(), leaf(fieldName, 'is-null')] };
     }
   }
   return leaf(fieldName, operator, value);
@@ -75,7 +75,7 @@ function toNode(fieldName: string, operator: QueryV3Operator, value: string): No
 
 /** Reverses escapeQueryValue */
 function unescapeValue(value: string): string {
-  return value.replace(/\\(\\|\(|\)|or(?![A-Za-z0-9_])|and(?![A-Za-z0-9_]))/gi, '$1');
+  return value.replace(/\\(\\|\(|\)|'|or(?![A-Za-z0-9_])|and(?![A-Za-z0-9_]))/gi, '$1');
 }
 
 class Parser {
@@ -91,27 +91,35 @@ class Parser {
     return node;
   }
 
-  /**
-   * As on the legacy endpoint, the first operator of a chain applies to the whole chain:
-   * `a or b and c` is `a or b or c`. Each parenthesis level decides for itself.
-   */
+  /** `or` chains of `and` chains, so `a or b and c` is `a or (b and c)` */
   private expression(): Node {
-    const children = [this.term()];
-    let kind: 'and' | 'or' | undefined;
+    const alternatives = [this.andChain()];
+    while (this.join('or')) {
+      alternatives.push(this.andChain());
+    }
+    if (this.position < this.source.length && this.source[this.position] !== ')') {
+      fail('expected "and" or "or" between conditions', this.source);
+    }
+    return alternatives.length > 1 ? { kind: 'or', children: alternatives } : alternatives[0];
+  }
 
-    for (;;) {
-      this.skipSpaces();
-      if (this.position >= this.source.length || this.source[this.position] === ')') {
-        return kind ? { kind, children } : children[0];
-      }
-      const join = /^(and|or)(?![A-Za-z0-9_])/i.exec(this.source.slice(this.position));
-      if (!join) {
-        fail('expected "and" or "or" between conditions', this.source);
-      }
-      this.position += join[0].length;
-      kind ??= join[1].toLowerCase() as 'and' | 'or';
+  private andChain(): Node {
+    const children = [this.term()];
+    while (this.join('and')) {
       children.push(this.term());
     }
+    return children.length > 1 ? { kind: 'and', children } : children[0];
+  }
+
+  /** Consumes the word if it comes next */
+  private join(word: 'and' | 'or'): boolean {
+    this.skipSpaces();
+    const next = this.source.slice(this.position, this.position + word.length + 1);
+    if (!new RegExp(`^${word}(?![A-Za-z0-9_])`, 'i').test(next)) {
+      return false;
+    }
+    this.position += word.length;
+    return true;
   }
 
   private term(): Node {
@@ -158,10 +166,11 @@ class Parser {
       return { kind: 'condition', condition: { fieldName: field, operator } };
     }
 
-    value = unescapeValue(value);
-    if (value.length > 1 && value.startsWith("'") && value.endsWith("'")) {
+    // Surrounding quotes delimit the value; escaped quotes are part of it
+    if (value.length > 1 && value.startsWith("'") && value.endsWith("'") && !value.endsWith("\\'")) {
       value = value.slice(1, -1);
     }
+    value = unescapeValue(value);
     if (!value) {
       fail(`missing value for field "${field}"`, this.source);
     }

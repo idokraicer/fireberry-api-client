@@ -69,8 +69,11 @@ export function escapeQueryValue(value: string): string {
   escaped = escaped.replace(/\)/g, '\\)');
   // Escape logical operators that could inject additional conditions
   // Using word boundaries to only match standalone operators
-  escaped = escaped.replace(/\bor\b/gi, '\\or');
-  escaped = escaped.replace(/\band\b/gi, '\\and');
+  escaped = escaped.replace(/\b(or|and)\b/gi, '\\$1');
+  // Quotes around a whole value would be read as delimiters, so keep them as text
+  if (escaped.length > 1 && escaped.startsWith("'") && escaped.endsWith("'")) {
+    escaped = `\\${escaped.slice(0, -1)}\\'`;
+  }
   return escaped;
 }
 
@@ -236,6 +239,10 @@ interface QueryCondition {
   field: string;
   operator: QueryOperator;
   value?: string;
+  /** How this condition joins the one before it */
+  join: 'and' | 'or';
+  /** Conditions of one IN list share a set, which build() parenthesizes */
+  set?: number;
 }
 
 /**
@@ -273,6 +280,7 @@ interface QueryClient {
     sortType?: 'asc' | 'desc';
     limit?: number;
     page?: number;
+    autoPage?: boolean;
     signal?: AbortSignal;
   }): Promise<QueryResult>;
 }
@@ -288,7 +296,9 @@ interface QueryResult {
 
 export class QueryBuilder {
   private conditions: QueryCondition[] = [];
-  private joinOperators: ('and' | 'or')[] = [];
+  private pendingJoin: 'and' | 'or' | null = null;
+  private setCount = 0;
+  private pageRequested = false;
   private currentField: string | null = null;
   private selectedFields: string[] = [];
   private objectTypeId: string | null = null;
@@ -420,14 +430,7 @@ export class QueryBuilder {
     }
     const idField = getObjectIdFieldName(this.objectTypeId);
 
-    // Add first condition
-    this.addCondition(idField, '=', String(values[0]));
-
-    // Add remaining conditions with OR
-    for (let i = 1; i < values.length; i++) {
-      this.joinOperators.push('or');
-      this.addCondition(idField, '=', String(values[i]));
-    }
+    this.addSet(idField, values);
 
     return this;
   }
@@ -453,13 +456,7 @@ export class QueryBuilder {
     if (!values || values.length === 0) {
       throw new Error('whereIn() requires at least one value.');
     }
-    // Add first condition
-    this.addCondition(field, '=', String(values[0]));
-    // Add remaining conditions with OR
-    for (let i = 1; i < values.length; i++) {
-      this.joinOperators.push('or');
-      this.addCondition(field, '=', String(values[i]));
-    }
+    this.addSet(field, values);
     return this;
   }
 
@@ -467,9 +464,7 @@ export class QueryBuilder {
    * Adds an AND logical operator
    */
   and(): this {
-    if (this.conditions.length > 0) {
-      this.joinOperators.push('and');
-    }
+    this.pendingJoin = 'and';
     return this;
   }
 
@@ -477,9 +472,7 @@ export class QueryBuilder {
    * Adds an OR logical operator
    */
   or(): this {
-    if (this.conditions.length > 0) {
-      this.joinOperators.push('or');
-    }
+    this.pendingJoin = 'or';
     return this;
   }
 
@@ -509,6 +502,7 @@ export class QueryBuilder {
    */
   page(page: number): this {
     this.pageNumber = page;
+    this.pageRequested = true;
     return this;
   }
 
@@ -530,25 +524,25 @@ export class QueryBuilder {
       return '';
     }
 
+    const render = ({ field, operator, value }: QueryCondition): string =>
+      operator === 'is-null' || operator === 'is-not-null'
+        ? `(${field} ${operator})`
+        : `(${field} ${operator} ${escapeQueryValue(value || '')})`;
+
     const parts: string[] = [];
 
-    for (let i = 0; i < this.conditions.length; i++) {
-      const condition = this.conditions[i];
-      let conditionStr: string;
-
-      if (condition.operator === 'is-null' || condition.operator === 'is-not-null') {
-        conditionStr = `(${condition.field} ${condition.operator})`;
-      } else {
-        const escapedValue = escapeQueryValue(condition.value || '');
-        conditionStr = `(${condition.field} ${condition.operator} ${escapedValue})`;
+    for (let i = 0; i < this.conditions.length; ) {
+      const first = this.conditions[i];
+      const members = [first];
+      while (first.set !== undefined && this.conditions[i + members.length]?.set === first.set) {
+        members.push(this.conditions[i + members.length]);
       }
-
-      parts.push(conditionStr);
-
-      // Add join operator if there's a next condition
-      if (i < this.joinOperators.length) {
-        parts.push(this.joinOperators[i]);
+      if (i > 0) {
+        parts.push(first.join);
       }
+      const rendered = members.map(render).join(' or ');
+      parts.push(members.length > 1 ? `(${rendered})` : rendered);
+      i += members.length;
     }
 
     return parts.join(' ');
@@ -702,8 +696,10 @@ export class QueryBuilder {
       queryOptions.limit = this.limitValue;
     }
 
-    if (this.pageNumber > 1) {
+    // Asking for a page returns that page only
+    if (this.pageRequested) {
       queryOptions.page = this.pageNumber;
+      queryOptions.autoPage = false;
     }
 
     if (signal) {
@@ -762,8 +758,10 @@ export class QueryBuilder {
       queryOptions.limit = this.limitValue;
     }
 
-    if (this.pageNumber > 1) {
+    // Asking for a page returns that page only
+    if (this.pageRequested) {
       queryOptions.page = this.pageNumber;
+      queryOptions.autoPage = false;
     }
 
     if (signal) {
@@ -779,7 +777,7 @@ export class QueryBuilder {
       queryString,
       pageNumber: this.pageNumber,
       pageSize: this.limitValue ?? 500,
-      autoPage: true, // Default behavior
+      autoPage: !this.pageRequested,
       executionTimeMs,
     };
 
@@ -854,7 +852,7 @@ export class QueryBuilder {
     }
 
     // Check for OR conditions (may affect performance)
-    const hasOrConditions = this.joinOperators.some((op) => op === 'or');
+    const hasOrConditions = this.conditions.some((c) => c.join === 'or');
     if (hasOrConditions && conditionCount > 5) {
       warnings.push('Multiple OR conditions may affect query performance.');
       suggestions.push('Consider breaking into separate queries if possible.');
@@ -926,13 +924,7 @@ export class QueryBuilder {
         if (!values || values.length === 0) {
           throw new Error('in() requires at least one value.');
         }
-        // Add first condition
-        this.addCondition(field, '=', String(values[0]));
-        // Add remaining conditions with OR
-        for (let i = 1; i < values.length; i++) {
-          this.joinOperators.push('or');
-          this.addCondition(field, '=', String(values[i]));
-        }
+        this.addSet(field, values);
         return this;
       },
       lessThan: (value: string | number): QueryBuilder => {
@@ -998,7 +990,6 @@ export class QueryBuilder {
         const today = getToday();
         // Records from today: >= today AND < tomorrow
         this.addCondition(field, '>=', today);
-        this.joinOperators.push('and');
         this.addCondition(field, '<', addDays(today, 1));
         return this;
       },
@@ -1007,7 +998,6 @@ export class QueryBuilder {
         const tomorrow = addDays(getToday(), 1);
         // Records from start of week to now: >= monday AND < tomorrow
         this.addCondition(field, '>=', startOfWeek);
-        this.joinOperators.push('and');
         this.addCondition(field, '<', tomorrow);
         return this;
       },
@@ -1016,14 +1006,12 @@ export class QueryBuilder {
         const tomorrow = addDays(getToday(), 1);
         // Records from start of month to now: >= first day AND < tomorrow
         this.addCondition(field, '>=', startOfMonth);
-        this.joinOperators.push('and');
         this.addCondition(field, '<', tomorrow);
         return this;
       },
       between: (startDate: string, endDate: string): QueryBuilder => {
         // Records between dates (inclusive): >= start AND < day after end
         this.addCondition(field, '>=', startDate);
-        this.joinOperators.push('and');
         // Use < next day for inclusive end date (handles API quirk)
         const dayAfterEnd = isPureDate(endDate) ? addDays(endDate, 1) : endDate;
         this.addCondition(field, '<', dayAfterEnd);
@@ -1035,7 +1023,6 @@ export class QueryBuilder {
         const tomorrow = addDays(today, 1);
         // Records from N days ago to now: >= (today - N) AND < tomorrow
         this.addCondition(field, '>=', startDate);
-        this.joinOperators.push('and');
         this.addCondition(field, '<', tomorrow);
         return this;
       },
@@ -1067,8 +1054,21 @@ export class QueryBuilder {
   /**
    * Adds a condition to the query
    */
-  private addCondition(field: string, operator: QueryOperator, value?: string): void {
-    this.conditions.push({ field, operator, value });
+  private addCondition(field: string, operator: QueryOperator, value?: string, set?: number): void {
+    // Conditions are ANDed unless or() was called
+    this.conditions.push({ field, operator, value, join: this.pendingJoin ?? 'and', set });
+    this.pendingJoin = null;
     this.currentField = null;
+  }
+
+  /** An IN list: equality conditions ORed together and kept together */
+  private addSet(field: string, values: (string | number)[]): void {
+    const set = ++this.setCount;
+    values.forEach((value, index) => {
+      if (index > 0) {
+        this.pendingJoin = 'or';
+      }
+      this.addCondition(field, '=', String(value), set);
+    });
   }
 }

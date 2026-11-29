@@ -61,6 +61,19 @@ describe('ERD Generator', () => {
     vi.unstubAllGlobals();
   });
 
+  it('does not draw a relation from an object\'s own id field to itself', async () => {
+    fetchSpy
+      .mockReturnValueOnce(createMetadataResponse([mockObjects[0]]))
+      .mockReturnValueOnce(
+        createMetadataResponse([
+          { fieldName: 'accountid', label: 'Account', systemFieldTypeId: FIELD_TYPE_IDS.LOOKUP, relatedObjectType: 1 },
+          { fieldName: 'primarycontactid', label: 'Contact', systemFieldTypeId: FIELD_TYPE_IDS.TEXT },
+        ]),
+      );
+    const result = await generateFireberryERD(client, { include: [1] });
+    expect(result.relationships).toEqual([]);
+  });
+
   describe('erdBuilder', () => {
     it('should return an ERDBuilder instance', () => {
       const builder = erdBuilder(client);

@@ -94,6 +94,10 @@ function getERDFieldType(field: FireberryField): string {
   }
 }
 
+function hasNonAscii(text: string): boolean {
+  return [...text].some((char) => char.charCodeAt(0) > 127);
+}
+
 /**
  * Sanitizes entity names for Mermaid compatibility
  * For ASCII-only names, removes special chars
@@ -101,7 +105,7 @@ function getERDFieldType(field: FireberryField): string {
  */
 function sanitizeName(name: string, forceQuote = false): string {
   // Check if name contains non-ASCII characters
-  const hasUnicode = /[^\x00-\x7F]/.test(name);
+  const hasUnicode = hasNonAscii(name);
 
   if (hasUnicode || forceQuote) {
     // Use quoted identifier for unicode/special names
@@ -283,7 +287,12 @@ async function generateERD(
     for (const field of fieldsResult.fields) {
       if (
         field.systemFieldTypeId === FIELD_TYPE_IDS.LOOKUP &&
-        field.relatedObjectType !== undefined
+        field.relatedObjectType !== undefined &&
+        // An object's own id field is reported as a lookup to itself; it is not a relation
+        !(
+          field.relatedObjectType === Number(obj.objectType) &&
+          field.fieldName === getObjectIdFieldName(String(obj.objectType))
+        )
       ) {
         const targetObject = objectTypeMap.get(field.relatedObjectType);
         if (targetObject) {
@@ -311,7 +320,7 @@ async function generateERD(
 
   // Check for Unicode names if useDisplayNames is enabled
   if (useDisplayNames) {
-    const unicodeObjects = objects.filter((obj) => /[^\x00-\x7F]/.test(obj.name));
+    const unicodeObjects = objects.filter((obj) => hasNonAscii(obj.name));
     if (unicodeObjects.length > 0) {
       warnings.push(
         `Mermaid ERD has limited support for Unicode/Hebrew characters. ` +

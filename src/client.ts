@@ -14,11 +14,9 @@ import { createTransport, createMetadataTransport, isMetadataAvailable } from '.
 import { HTTPTransport } from './transport/http';
 import {
   MAX_PAGE_SIZE,
-  QUERY_V3_ENDPOINT,
-  buildQueryV3Body,
   formatRecords,
   hasMorePages,
-  readQueryV3Page,
+  throwIfAborted,
 } from './query/v3';
 
 // Import API modules
@@ -59,7 +57,7 @@ function generateQueryCacheKey(options: QueryOptions): string {
     options.page?.toString() || '1',
     options.pageSize?.toString() || '500',
     options.showRealValue !== false ? '1' : '0',
-    options.autoPage !== false ? '1' : '0',
+    (options.autoPage ?? options.page === undefined) ? '1' : '0',
     options.filter ? JSON.stringify(options.filter) : '',
     options.responseFormat || '',
   ];
@@ -474,7 +472,7 @@ export class FireberryClient {
   async *queryStream(
     options: Omit<QueryOptions, 'autoPage'>,
   ): AsyncGenerator<QueryResult, void, undefined> {
-    const { objectType, fields, query, filter, sortBy = 'modifiedon', sortType = 'desc', limit, pageSize = MAX_PAGE_SIZE, signal } = options;
+    const { objectType, fields, limit, pageSize = MAX_PAGE_SIZE, signal } = options;
     const responseFormat = options.responseFormat ?? this.normalizedConfig.responseFormat;
 
     // Normalize fields to string
@@ -497,23 +495,14 @@ export class FireberryClient {
     let totalFetched = 0;
 
     for (let currentPage = 1; requestPageSize > 0; currentPage++) {
-      // Check for abort
-      if (signal?.aborted) {
-        return;
-      }
+      // A cancelled stream fails, so it cannot pass for a complete one
+      throwIfAborted(signal);
 
-      const response = await this.request({
-        method: 'POST',
-        endpoint: QUERY_V3_ENDPOINT,
-        body: buildQueryV3Body(
-          { objectType, fields: fieldsStr, query, filter, sortBy, sortType },
-          currentPage,
-          requestPageSize,
-        ),
-        signal,
-      });
-
-      const page = readQueryV3Page(response);
+      const page = await this.transport.queryPage(
+        { ...options, objectType, fields: fieldsStr, sortBy: options.sortBy ?? 'modifiedon' },
+        currentPage,
+        requestPageSize,
+      );
       const kept = limit ? page.records.slice(0, limit - totalFetched) : page.records;
       const records = formatRecords(kept, fieldsStr, responseFormat);
       totalFetched += records.length;

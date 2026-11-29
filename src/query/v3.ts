@@ -72,6 +72,13 @@ export function readQueryV3Page(body: unknown): QueryPage {
   };
 }
 
+/** A cancelled query fails rather than returning part of its records */
+export function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new FireberryError('Query aborted', { code: FireberryErrorCode.NETWORK_ERROR });
+  }
+}
+
 /** Whether another page should be requested */
 export function hasMorePages(page: QueryPage, pageSize: number): boolean {
   if (page.records.length === 0) {
