@@ -7,7 +7,7 @@ A standalone, framework-agnostic TypeScript/JavaScript client for the Fireberry 
 - Full TypeScript support with comprehensive type definitions
 - Zero runtime dependencies (uses native `fetch`)
 - Supports both ESM and CommonJS
-- **SDK integration** - works with `@fireberry/sdk` for iframe-based plugins and widgets
+- **SDK integration** - works with `@fireberry/sdk` 0.3.0+ for iframe-based plugins and widgets
 - Automatic retry on rate limits (429)
 - Optional metadata and query result caching
 - Smart cache invalidation on mutations (auto-clears query cache when records are modified)
@@ -108,6 +108,9 @@ const client = new FireberryClient({
   cacheQueryResults: false,      // Optional, enable query result caching
   queryResultCacheTTL: 60000,    // Optional, query cache TTL in ms (1 min default)
   invalidateCacheOnMutation: true, // Optional, auto-clear query cache on create/update/delete (default: true)
+
+  // Query results
+  responseFormat: 'legacy',      // Optional, 'legacy' (default) or 'v3'
 });
 ```
 
@@ -118,6 +121,15 @@ const client = new FireberryClient({
 - **Hybrid mode**: Pass both `apiKey` and `sdk` - CRUD via SDK, metadata via API
 
 ### Query Records
+
+All queries run on Fireberry Query v3 (`POST /api/v3/query`). The legacy query endpoint is being retired and is no longer used.
+
+- **Query strings** in the syntax below are converted to a v3 filter. A string that cannot be converted (unknown operator, unbalanced parentheses, missing `and`/`or`, or a nesting that expands past 20 filter groups) throws `INVALID_REQUEST`.
+- **Grouping:** a chain without parentheses groups from the right, as the legacy endpoint did: `a or b and c` means `a or (b and c)`. Use parentheses to say what you mean.
+- **Raw v3 filters:** pass `filter` (v3 condition groups) for `between`, `not-in` or `userid`.
+- **Response format:** by default records keep the legacy shape (requested fields only, lower-case GUIDs, dates without `Z`). With `fields: '*'` label fields such as `ownername` are included. Pass `responseFormat: 'v3'`, per query or in the client config, for records as v3 returns them.
+- **`showRealValue`** is deprecated and has no effect: v3 returns raw values, plus label fields.
+- **SDK mode** needs `@fireberry/sdk` 0.3.0 or newer (`sdk.api.v3.query`).
 
 ```typescript
 // Simple query - fields as array
@@ -846,7 +858,7 @@ Fireberry uses a custom query syntax:
 '(accountid_fullname start-with %Acme)' // Search Contact by Account name
 ```
 
-**Important:** Dropdown fields use IDs, not labels. Use `showRealValue: true` to get labels in responses.
+**Important:** Dropdown fields use IDs, not labels. To read a label, request the label field (for example `status` for `statuscode`).
 
 ### Date Query Quirk
 

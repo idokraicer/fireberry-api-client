@@ -40,6 +40,8 @@ import type {
 } from '../types/sdk';
 import { QueryBuilder, escapeQueryValue, sanitizeQuery, type ConditionBuilder } from '../utils/queryBuilder';
 import { getLabelFieldForField } from '../utils/fieldMapping';
+import { queryV3ViaSDK } from '../query/sdkV3';
+import { MAX_PAGE_SIZE, buildQueryV3Body, formatRecords } from '../query/v3';
 import { getObjectIdFieldName, getNameFieldByObjectType } from '../utils/objectMapping';
 import { getExcludedFieldsForStarQuery } from '../constants/excludedFields';
 import {
@@ -204,11 +206,22 @@ export class SDKQueryBuilder {
   }
 
   /**
-   * Execute the query via the SDK
+   * Execute the query via the SDK's Query v3. Records are returned as `data.Data`
+   * in the legacy format. Requires @fireberry/sdk 0.3.0 or newer.
    */
   async execute<T = Record<string, unknown>>(): Promise<SDKResponseData<T>> {
-    const payload = this.toQueryPayload();
-    return this.sdk.query(this.objectTypeId, payload) as Promise<SDKResponseData<T>>;
+    const { fields, query } = this.toQueryPayload();
+    const body = buildQueryV3Body(
+      { objectType: String(this.objectTypeId), fields, query },
+      this.pageNum,
+      this.pageSizeValue ?? MAX_PAGE_SIZE,
+    );
+    const { response, page } = await queryV3ViaSDK(this.sdk, body);
+
+    if (!page) {
+      return response as SDKResponseData<T>;
+    }
+    return { ...response, data: { Data: formatRecords(page.records, fields) } } as unknown as SDKResponseData<T>;
   }
 }
 

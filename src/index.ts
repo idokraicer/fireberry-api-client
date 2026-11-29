@@ -64,6 +64,11 @@ export type {
 // Types - Query
 export type {
   QueryOptions,
+  QueryV3Body,
+  QueryV3Condition,
+  QueryV3FilterGroup,
+  QueryV3Operator,
+  ResponseFormat,
   QueryResult,
   QueryConditionItem,
   QuerySeparatorItem,

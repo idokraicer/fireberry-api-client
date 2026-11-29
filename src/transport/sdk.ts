@@ -10,9 +10,11 @@ import type {
 } from '../types/transport';
 import type { QueryOptions, QueryResult } from '../types/query';
 import type { FireberryRecord } from '../types/records';
-import type { FireberrySDKClient, SDKQueryPayload } from '../types/sdk';
+import type { FireberrySDKClient } from '../types/sdk';
 import { FireberryError, FireberryErrorCode } from '../errors';
 import { chunkArray } from '../utils/helpers';
+import { queryV3ViaSDK } from '../query/sdkV3';
+import { MAX_PAGE_SIZE, buildQueryV3Body, formatRecords, hasMorePages, type QueryPage } from '../query/v3';
 
 /** Maximum records per batch operation */
 const BATCH_SIZE = 20;
@@ -42,89 +44,49 @@ export class SDKTransport implements Transport {
 
   async query(options: QueryOptions): Promise<QueryResult> {
     const {
-      objectType,
       fields,
-      query,
+      sortBy = 'modifiedon',
       limit,
       page = 1,
-      pageSize = 500,
+      pageSize = MAX_PAGE_SIZE,
       autoPage = true,
-      signal,
+      responseFormat,
     } = options;
+    const request = { ...options, sortBy };
 
-    // Normalize fields to string
-    let fieldsStr: string;
-    if (Array.isArray(fields)) {
-      fieldsStr = fields.join(',');
-    } else if (typeof fields === 'string') {
-      fieldsStr = fields;
-    } else {
-      fieldsStr = '*';
-    }
-
-    // If autoPage is true, fetch all pages
+    let records: Record<string, unknown>[];
     if (autoPage) {
-      return this.queryAllPages({
-        objectType,
-        fields: fieldsStr,
-        query,
-        limit,
-        pageSize,
-        signal,
-      });
+      records = await this.queryAllPages(request);
+    } else {
+      const size = Math.min(pageSize, limit || MAX_PAGE_SIZE);
+      records = (await this.queryPage(request, page, size)).records;
     }
 
-    // Single page query
-    const payload: SDKQueryPayload = {
-      fields: fieldsStr,
-      query: query || '',
-      page_size: Math.min(pageSize, limit || 500),
-      page_number: page,
-    };
-
-    const response = await this.sdk.api.query(objectType, payload);
-
-    if (!response.success && response.error) {
-      throw new FireberryError(
-        response.error.data?.Message || response.error.statusText || 'SDK query failed',
-        {
-          code: FireberryErrorCode.SERVER_ERROR,
-          statusCode: response.error.status,
-          context: { response },
-        }
-      );
-    }
-
-    // SDK returns data differently than HTTP API
-    // We need to normalize the response structure
-    // The SDK response can be:
-    // 1. {Columns: [...], Data: [...]} - query response with metadata
-    // 2. An array of records
-    // 3. A single record object
-    let records: Record<string, unknown>[] = [];
-
-    if (response.data && typeof response.data === 'object') {
-      // Check if it's a query response with Data property
-      if ('Data' in response.data && Array.isArray(response.data.Data)) {
-        records = response.data.Data as Record<string, unknown>[];
-      }
-      // Check if data itself is an array
-      else if (Array.isArray(response.data)) {
-        records = response.data.filter(
-          (record) => record && typeof record === 'object'
-        ) as Record<string, unknown>[];
-      }
-      // Otherwise treat as a single record (but this shouldn't happen for queries)
-      else if (!('Columns' in response.data)) {
-        records = [response.data as Record<string, unknown>];
-      }
-    }
+    records = formatRecords(records, fields, responseFormat);
 
     return {
       records,
       total: records.length,
       success: true,
     };
+  }
+
+  private async queryPage(options: QueryOptions, pageNumber: number, pageSize: number): Promise<QueryPage> {
+    const body = buildQueryV3Body(options, pageNumber, pageSize);
+    const { response, page } = await queryV3ViaSDK(this.sdk.api, body);
+
+    if (!page) {
+      throw new FireberryError(
+        response.error?.data?.Message || response.error?.statusText || 'SDK query failed',
+        {
+          code: FireberryErrorCode.SERVER_ERROR,
+          statusCode: response.error?.status,
+          context: { response },
+        }
+      );
+    }
+
+    return page;
   }
 
   async createRecord(
@@ -299,89 +261,25 @@ export class SDKTransport implements Transport {
     };
   }
 
-  /**
-   * Fetches all pages of a query using SDK
-   */
-  private async queryAllPages(options: {
-    objectType: string;
-    fields: string;
-    query?: string;
-    limit?: number;
-    pageSize?: number;
-    signal?: AbortSignal;
-  }): Promise<QueryResult> {
-    const { objectType, fields, query, limit, pageSize = 500, signal } = options;
-    const maxPageSize = 500;
+  private async queryAllPages(options: QueryOptions): Promise<Record<string, unknown>[]> {
+    const { limit, signal } = options;
+    const pageSize = Math.min(options.pageSize ?? MAX_PAGE_SIZE, MAX_PAGE_SIZE);
     const allRecords: Record<string, unknown>[] = [];
-    let currentPage = 1;
-    let hasMore = true;
 
-    while (hasMore) {
-      // Check for abort
-      if (signal?.aborted) {
-        break;
-      }
+    for (let pageNumber = 1; !signal?.aborted; pageNumber++) {
+      const page = await this.queryPage(options, pageNumber, pageSize);
+      allRecords.push(...page.records);
 
-      const payload: SDKQueryPayload = {
-        fields,
-        query: query || '',
-        page_size: Math.min(maxPageSize, pageSize),
-        page_number: currentPage,
-      };
-
-      const response = await this.sdk.api.query(objectType, payload);
-
-      if (!response.success && response.error) {
-        throw new FireberryError(
-          response.error.data?.Message || response.error.statusText || 'SDK query failed',
-          {
-            code: FireberryErrorCode.SERVER_ERROR,
-            statusCode: response.error.status,
-            context: { response },
-          }
-        );
-      }
-
-      // Normalize SDK response structure (same logic as single page query)
-      let validRecords: Record<string, unknown>[] = [];
-
-      if (response.data && typeof response.data === 'object') {
-        // Check if it's a query response with Data property
-        if ('Data' in response.data && Array.isArray(response.data.Data)) {
-          validRecords = response.data.Data as Record<string, unknown>[];
-        }
-        // Check if data itself is an array
-        else if (Array.isArray(response.data)) {
-          validRecords = response.data.filter(
-            (record) => record && typeof record === 'object'
-          ) as Record<string, unknown>[];
-        }
-        // Otherwise treat as a single record (but this shouldn't happen for queries)
-        else if (!('Columns' in response.data)) {
-          validRecords = [response.data as Record<string, unknown>];
-        }
-      }
-
-      allRecords.push(...validRecords);
-
-      // Check if we've reached the limit
       if (limit && allRecords.length >= limit) {
         allRecords.splice(limit);
         break;
       }
 
-      // Check if there are more pages
-      if (validRecords.length < maxPageSize) {
-        hasMore = false;
-      } else {
-        currentPage++;
+      if (!hasMorePages(page, pageSize)) {
+        break;
       }
     }
 
-    return {
-      records: allRecords,
-      total: allRecords.length,
-      success: true,
-    };
+    return allRecords;
   }
 }

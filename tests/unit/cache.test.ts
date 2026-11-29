@@ -403,7 +403,7 @@ describe('Smart Cache Invalidation on Mutations', () => {
       ok: status >= 200 && status < 300,
       status,
       headers: new Headers({ 'content-type': 'application/json' }),
-      json: () => Promise.resolve({ data: { Data: data } }),
+      json: () => Promise.resolve({ data: data }),
     });
   };
 

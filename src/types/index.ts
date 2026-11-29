@@ -8,6 +8,11 @@ export type {
 // Query types
 export type {
   QueryOptions,
+  QueryV3Body,
+  QueryV3Condition,
+  QueryV3FilterGroup,
+  QueryV3Operator,
+  ResponseFormat,
   QueryResult,
   QueryMetadata,
   QueryResultWithMetadata,

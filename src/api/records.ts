@@ -8,6 +8,7 @@ import type {
   UpsertResult,
 } from '../types/records';
 import { getObjectIdFieldName } from '../constants/objectIds';
+import { FireberryError, FireberryErrorCode } from '../errors';
 
 /**
  * Records API for CRUD operations on Fireberry records
@@ -144,15 +145,26 @@ export class RecordsAPI {
       upsertKeyValues[key] = data[key];
     }
 
-    // Build query to check if record exists
-    const queryConditions = keyFields.map((key) => `(${key} = ${data[key]})`);
-    const queryString = queryConditions.join(' and ');
+    // Match with a filter rather than a query string, so key values need no escaping
+    const conditions = keyFields.map((key) => {
+      const value = data[key];
+      if (value === null || value === undefined || value === '') {
+        throw new FireberryError(`Upsert key field "${key}" has no value`, {
+          code: FireberryErrorCode.INVALID_REQUEST,
+        });
+      }
+      return {
+        fieldName: key,
+        operator: 'eq' as const,
+        value: typeof value === 'number' || typeof value === 'boolean' ? value : String(value),
+      };
+    });
 
     // Query for existing record
     const queryResult = await this.client.query({
       objectType: objectTypeStr,
       fields: '*',
-      query: queryString,
+      filter: [{ type: 'AND', conditions }],
       limit: 1,
       showRealValue: true,
       signal: options?.signal,

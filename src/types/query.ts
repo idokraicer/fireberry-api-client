@@ -1,6 +1,52 @@
 /**
  * Options for query operations
  */
+/** Query v3 filter operators */
+export type QueryV3Operator =
+  | 'eq'
+  | 'ne'
+  | 'lt'
+  | 'gt'
+  | 'le'
+  | 'ge'
+  | 'start-with'
+  | 'not-start-with'
+  | 'is-null'
+  | 'is-not-null'
+  | 'eq-in'
+  | 'not-in'
+  | 'between'
+  | 'userid';
+
+export interface QueryV3Condition {
+  fieldName: string;
+  operator: QueryV3Operator;
+  /** Omitted for is-null, is-not-null and userid; an array for eq-in, not-in and between */
+  value?: string | number | boolean | (string | number)[];
+}
+
+/** Conditions in a group are joined by its type; groups are joined with AND */
+export interface QueryV3FilterGroup {
+  type: 'AND' | 'OR';
+  conditions: QueryV3Condition[];
+}
+
+/** Body of POST /api/v3/query */
+export interface QueryV3Body {
+  objectType: number | string;
+  fields: { name: string }[];
+  filter?: QueryV3FilterGroup[];
+  orderBy?: { name: string; order: 'asc' | 'desc' }[];
+  pageNumber: number;
+  pageSize: number;
+}
+
+/**
+ * `legacy` (default): only the requested fields, lower-case GUIDs and dates without `Z`.
+ * `v3`: records exactly as Query v3 returns them.
+ */
+export type ResponseFormat = 'legacy' | 'v3';
+
 export interface QueryOptions {
   /** Object type ID */
   objectType: string;
@@ -24,6 +70,10 @@ export interface QueryOptions {
   autoPage?: boolean;
   /** AbortSignal for cancellation */
   signal?: AbortSignal;
+  /** Query v3 filter groups, joined with AND to the converted `query` */
+  filter?: QueryV3FilterGroup[];
+  /** Shape of the returned records (default: the client's setting, else `legacy`) */
+  responseFormat?: ResponseFormat;
 }
 
 /**
