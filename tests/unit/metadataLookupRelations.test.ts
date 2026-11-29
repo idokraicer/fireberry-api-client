@@ -125,4 +125,20 @@ describe('MetadataAPI.getFields lookup relations', () => {
     controller.abort();
     await expect(client.metadata.getFields(2, { signal: controller.signal })).rejects.toThrow();
   });
+
+  it('propagates cancellation that arrives during the lookup reads', async () => {
+    routeFetch();
+    const route = mockFetch.getMockImplementation()!;
+    const controller = new AbortController();
+    mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (/\/fields\/[^/]+$/.test(new URL(url).pathname)) {
+        controller.abort();
+        return Promise.reject(new DOMException('The operation was aborted.', 'AbortError'));
+      }
+      return route(url, init);
+    });
+
+    await expect(client.metadata.getFields(2, { signal: controller.signal })).rejects.toThrow();
+    expect(calledPaths()).toContain('/metadata/records/2/fields/accountid');
+  });
 });
